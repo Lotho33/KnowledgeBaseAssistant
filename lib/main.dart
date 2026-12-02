@@ -22,7 +22,13 @@ Future<void> main() async {
   await api.initApp(dataDir: dataDir);
 
   final state = AppState(dataDir: dataDir);
-  await state.load();
+  try {
+    await state.load();
+  } catch (e) {
+    // La finestra si apre comunque: i dati vengono ricaricati ai giri
+    // successivi e gli errori compaiono nelle singole pagine.
+    debugPrint('Caricamento iniziale non riuscito: $e');
+  }
   runApp(ChangeNotifierProvider.value(value: state, child: const KbaApp()));
 }
 

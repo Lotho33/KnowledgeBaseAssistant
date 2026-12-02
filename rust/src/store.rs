@@ -174,7 +174,12 @@ fn migrate(conn: &Connection) -> Result<()> {
         ("summary", "ALTER TABLE document ADD COLUMN summary TEXT NOT NULL DEFAULT '';"),
     ] {
         if !dcols.iter().any(|c| c == name) {
-            conn.execute_batch(ddl)?;
+            if let Err(e) = conn.execute_batch(ddl) {
+                // Aggiunta nel frattempo da un altro processo.
+                if !e.to_string().contains("duplicate column") {
+                    return Err(e.into());
+                }
+            }
         }
     }
     // Documenti precedenti: il testo estratto diventa la sorgente; quelli
@@ -211,14 +216,21 @@ impl Store {
         let conn = Connection::open(dir.join("kb.sqlite"))?;
         // La compilazione scrive in background mentre l'interfaccia legge.
         conn.busy_timeout(std::time::Duration::from_secs(10))?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
-        conn.execute_batch(SCHEMA)?;
-        conn.execute_batch(crate::memory::SCHEMA)?;
-        migrate(&conn)?;
-        conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        // Schema e migrazioni una connessione alla volta: il thread di
+        // compilazione e l'interfaccia aprono l'archivio insieme all'avvio.
+        static MIGRATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = MIGRATION.lock().unwrap_or_else(|e| e.into_inner());
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         let store = Self { conn, dir: dir.to_path_buf() };
-        store.migrate_originals()?;
+        if version < SCHEMA_VERSION {
+            store.conn.execute_batch(SCHEMA)?;
+            store.conn.execute_batch(crate::memory::SCHEMA)?;
+            migrate(&store.conn)?;
+            store.migrate_originals()?;
+            store.conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        }
         Ok(store)
     }
 
@@ -631,6 +643,32 @@ fn insert_sections(tx: &rusqlite::Transaction, doc_id: i64, sections: &[NewSecti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn concurrent_open_of_old_database() {
+        for _ in 0..10 {
+            let dir = tempfile::tempdir().unwrap();
+            {
+                let s = Store::open(dir.path()).unwrap();
+                s.conn
+                    .execute_batch(
+                        "ALTER TABLE document DROP COLUMN summary; PRAGMA user_version = 2;",
+                    )
+                    .unwrap();
+            }
+            let p = dir.path().to_path_buf();
+            let threads: Vec<_> = (0..4)
+                .map(|_| {
+                    let p = p.clone();
+                    std::thread::spawn(move || Store::open(&p).map(|_| ()))
+                })
+                .collect();
+            for t in threads {
+                t.join().unwrap().unwrap();
+            }
+            assert!(Store::open(dir.path()).unwrap().list_documents().is_ok());
+        }
+    }
 
     #[test]
     fn documents_sections_and_search() {

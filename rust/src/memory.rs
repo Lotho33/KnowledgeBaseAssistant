@@ -318,7 +318,8 @@ mod tests {
             s.conn
                 .execute_batch(
                     "ALTER TABLE message DROP COLUMN cache_id;
-                     ALTER TABLE message DROP COLUMN feedback;",
+                     ALTER TABLE message DROP COLUMN feedback;
+                     PRAGMA user_version = 1;",
                 )
                 .unwrap();
             let chat = s.create_chat("c").unwrap();
