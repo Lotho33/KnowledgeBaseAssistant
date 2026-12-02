@@ -86,6 +86,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<WorkspaceInfo> dco_decode_list_workspace_info(dynamic raw);
 
   @protected
+  MemoryStats dco_decode_memory_stats(dynamic raw);
+
+  @protected
   ModelOption dco_decode_model_option(dynamic raw);
 
   @protected
@@ -170,6 +173,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<WorkspaceInfo> sse_decode_list_workspace_info(
     SseDeserializer deserializer,
   );
+
+  @protected
+  MemoryStats sse_decode_memory_stats(SseDeserializer deserializer);
 
   @protected
   ModelOption sse_decode_model_option(SseDeserializer deserializer);
@@ -280,6 +286,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     List<WorkspaceInfo> self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_memory_stats(MemoryStats self, SseSerializer serializer);
 
   @protected
   void sse_encode_model_option(ModelOption self, SseSerializer serializer);

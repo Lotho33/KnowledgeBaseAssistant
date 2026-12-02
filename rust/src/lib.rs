@@ -11,6 +11,7 @@ pub mod api;
 mod frb_generated;
 pub mod ingest;
 pub mod llm;
+pub mod memory;
 pub mod secrets;
 pub mod store;
 pub mod workspace;

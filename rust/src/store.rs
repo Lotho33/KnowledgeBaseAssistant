@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS document (
@@ -68,7 +68,7 @@ CREATE TABLE IF NOT EXISTS setting (
 "#;
 
 /// Parole troppo comuni per essere utili nella ricerca (italiano).
-const STOPWORDS: &[&str] = &[
+pub const STOPWORDS: &[&str] = &[
     "che", "chi", "come", "con", "cosa", "dei", "del", "della", "delle", "dello", "degli",
     "dal", "dalla", "dalle", "dai", "nel", "nella", "nelle", "nei", "negli", "sul", "sulla",
     "sulle", "sui", "per", "tra", "fra", "una", "uno", "gli", "le", "non", "sono", "devo",
@@ -122,6 +122,25 @@ pub struct MessageRow {
     pub content: String,
     pub meta: String,
     pub created_at: String,
+    /// Risposta della memoria collegata (salvata o riusata), se c'è.
+    pub cache_id: Option<i64>,
+    /// 1 = 👍, -1 = 👎, 0 = nessun giudizio.
+    pub feedback: i64,
+}
+
+/// Aggiunge le colonne introdotte dopo la prima versione dello schema.
+fn migrate(conn: &Connection) -> Result<()> {
+    let cols: Vec<String> = conn
+        .prepare("SELECT name FROM pragma_table_info('message')")?
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    if !cols.iter().any(|c| c == "cache_id") {
+        conn.execute_batch("ALTER TABLE message ADD COLUMN cache_id INTEGER;")?;
+    }
+    if !cols.iter().any(|c| c == "feedback") {
+        conn.execute_batch("ALTER TABLE message ADD COLUMN feedback INTEGER NOT NULL DEFAULT 0;")?;
+    }
+    Ok(())
 }
 
 pub fn now() -> String {
@@ -136,6 +155,8 @@ impl Store {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.execute_batch(SCHEMA)?;
+        conn.execute_batch(crate::memory::SCHEMA)?;
+        migrate(&conn)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         Ok(Self { conn, dir: dir.to_path_buf() })
     }
@@ -327,16 +348,43 @@ impl Store {
     }
 
     pub fn add_message(&self, chat_id: i64, role: &str, content: &str, meta: &str) -> Result<i64> {
+        self.add_message_with_cache(chat_id, role, content, meta, None)
+    }
+
+    pub fn add_message_with_cache(
+        &self,
+        chat_id: i64,
+        role: &str,
+        content: &str,
+        meta: &str,
+        cache_id: Option<i64>,
+    ) -> Result<i64> {
         self.conn.execute(
-            "INSERT INTO message(chat_id, role, content, meta, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![chat_id, role, content, meta, now()],
+            "INSERT INTO message(chat_id, role, content, meta, created_at, cache_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![chat_id, role, content, meta, now(), cache_id],
         )?;
         Ok(self.conn.last_insert_rowid())
     }
 
+    pub fn set_message_feedback(&self, id: i64, feedback: i64) -> Result<()> {
+        self.conn
+            .execute("UPDATE message SET feedback = ?2 WHERE id = ?1", params![id, feedback])?;
+        Ok(())
+    }
+
+    pub fn delete_messages_from(&self, chat_id: i64, from_id: i64) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM message WHERE chat_id = ?1 AND id >= ?2",
+            params![chat_id, from_id],
+        )?;
+        Ok(())
+    }
+
     pub fn messages(&self, chat_id: i64) -> Result<Vec<MessageRow>> {
         let mut st = self.conn.prepare(
-            "SELECT id, role, content, meta, created_at FROM message WHERE chat_id = ?1 ORDER BY id",
+            "SELECT id, role, content, meta, created_at, cache_id, feedback
+             FROM message WHERE chat_id = ?1 ORDER BY id",
         )?;
         let rows = st.query_map([chat_id], |r| {
             Ok(MessageRow {
@@ -345,6 +393,8 @@ impl Store {
                 content: r.get(2)?,
                 meta: r.get(3)?,
                 created_at: r.get(4)?,
+                cache_id: r.get(5)?,
+                feedback: r.get(6)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)

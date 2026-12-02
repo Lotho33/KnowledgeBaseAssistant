@@ -5,7 +5,7 @@ use anyhow::Result;
 use crate::answer;
 use crate::frb_generated::StreamSink;
 use crate::llm::Turn;
-use crate::workspace;
+use crate::{memory, workspace};
 
 const NEW_CHAT_TITLE: &str = "Nuova conversazione";
 const HISTORY_MESSAGES: usize = 10;
@@ -24,7 +24,21 @@ pub struct ChatMessage {
     /// Informazioni sulla risposta (modalità, token), in chiaro.
     pub meta: String,
     pub created_at: String,
+    /// Risposta presa dalla memoria, senza chiamare il modello.
+    pub from_memory: bool,
+    /// 1 = 👍, -1 = 👎, 0 = nessun giudizio.
+    pub feedback: i64,
 }
+
+pub struct MemoryStats {
+    /// Risposte salvate valide per la knowledge base attuale.
+    pub answers: i64,
+    pub approved: i64,
+    /// Domande a cui si è risposto dalla memoria (richieste risparmiate).
+    pub reuses: i64,
+}
+
+const MEMORY_META_PREFIX: &str = "Dalla memoria";
 
 /// Evento della risposta in streaming.
 pub struct AnswerEvent {
@@ -34,11 +48,13 @@ pub struct AnswerEvent {
     pub text: String,
     /// Id del messaggio salvato (solo per "done").
     pub message_id: i64,
+    /// Risposta presa dalla memoria (solo per "done").
+    pub from_memory: bool,
 }
 
 impl AnswerEvent {
     fn new(kind: &str, text: impl Into<String>) -> Self {
-        Self { kind: kind.into(), text: text.into(), message_id: 0 }
+        Self { kind: kind.into(), text: text.into(), message_id: 0, from_memory: false }
     }
 }
 
@@ -68,7 +84,15 @@ pub fn chat_messages(workspace: String, chat_id: i64) -> Result<Vec<ChatMessage>
     Ok(workspace::open_store(&workspace)?
         .messages(chat_id)?
         .into_iter()
-        .map(|m| ChatMessage { id: m.id, role: m.role, content: m.content, meta: m.meta, created_at: m.created_at })
+        .map(|m| ChatMessage {
+            from_memory: m.meta.starts_with(MEMORY_META_PREFIX),
+            id: m.id,
+            role: m.role,
+            content: m.content,
+            meta: m.meta,
+            created_at: m.created_at,
+            feedback: m.feedback,
+        })
         .collect())
 }
 
@@ -82,14 +106,67 @@ pub fn context_estimate(workspace: String) -> Result<ContextEstimate> {
 }
 
 /// Pone una domanda nella conversazione; gli eventi arrivano su `sink`.
+/// Se la domanda apre la conversazione e la memoria ha già una risposta
+/// adatta, la usa senza chiamare il modello.
 pub fn ask(workspace: String, chat_id: i64, question: String, sink: StreamSink<AnswerEvent>) -> Result<()> {
-    if let Err(e) = ask_inner(&workspace, chat_id, &question, &sink) {
+    if let Err(e) = ask_inner(&workspace, chat_id, &question, false, &sink) {
         let _ = sink.add(AnswerEvent::new("error", format!("{e:#}")));
     }
     Ok(())
 }
 
-fn ask_inner(ws: &str, chat_id: i64, question: &str, sink: &StreamSink<AnswerEvent>) -> Result<()> {
+/// Rigenera una risposta chiedendola di nuovo al modello (ignora la memoria
+/// e aggiorna la risposta salvata). Elimina la risposta indicata e i messaggi
+/// successivi della conversazione.
+pub fn regenerate(workspace: String, chat_id: i64, message_id: i64, sink: StreamSink<AnswerEvent>) -> Result<()> {
+    let run = || -> Result<()> {
+        let store = workspace::open_store(&workspace)?;
+        let msgs = store.messages(chat_id)?;
+        let idx = msgs
+            .iter()
+            .position(|m| m.id == message_id && m.role == "assistant")
+            .ok_or_else(|| anyhow::anyhow!("risposta non trovata"))?;
+        let user = msgs[..idx]
+            .iter()
+            .rev()
+            .find(|m| m.role == "user")
+            .ok_or_else(|| anyhow::anyhow!("domanda non trovata"))?;
+        let question = user.content.clone();
+        store.delete_messages_from(chat_id, user.id)?;
+        drop(store);
+        ask_inner(&workspace, chat_id, &question, true, &sink)
+    };
+    if let Err(e) = run() {
+        let _ = sink.add(AnswerEvent::new("error", format!("{e:#}")));
+    }
+    Ok(())
+}
+
+/// Giudizio su una risposta: 1 = 👍 (approvata in memoria), -1 = 👎 (tolta
+/// dalla memoria), 0 = nessuno.
+pub fn set_feedback(workspace: String, message_id: i64, value: i64) -> Result<()> {
+    let store = workspace::open_store(&workspace)?;
+    store.set_message_feedback(message_id, value.clamp(-1, 1))?;
+    if let Some(cache_id) = store.cached_answer_id_of_message(message_id)? {
+        match value {
+            1 => store.set_cached_answer_approved(cache_id, true)?,
+            -1 => store.delete_cached_answer(cache_id)?,
+            _ => store.set_cached_answer_approved(cache_id, false)?,
+        }
+    }
+    Ok(())
+}
+
+pub fn answer_memory_stats(workspace: String) -> Result<MemoryStats> {
+    let (answers, approved, reuses) = workspace::open_store(&workspace)?.answer_memory_stats()?;
+    Ok(MemoryStats { answers, approved, reuses })
+}
+
+pub fn clear_answer_memory(workspace: String) -> Result<()> {
+    workspace::open_store(&workspace)?.clear_answer_memory()
+}
+
+fn ask_inner(ws: &str, chat_id: i64, question: &str, force_fresh: bool, sink: &StreamSink<AnswerEvent>) -> Result<()> {
     let store = workspace::open_store(ws)?;
     let history: Vec<Turn> = {
         let msgs = store.messages(chat_id)?;
@@ -104,9 +181,33 @@ fn ask_inner(ws: &str, chat_id: i64, question: &str, sink: &StreamSink<AnswerEve
             .collect()
     };
     store.add_message(chat_id, "user", question, "")?;
-    if history.is_empty() {
+    // Solo le domande che aprono una conversazione sono autonome: quelle
+    // successive dipendono dal contesto e non si salvano né si riusano.
+    let first_question = history.is_empty();
+    if first_question {
         let title: String = question.chars().take(60).collect();
         store.rename_chat(chat_id, title.trim())?;
+    }
+
+    if first_question && !force_fresh {
+        if let Some(hit) = store.find_cached_answer(question)? {
+            store.touch_cached_answer(hit.id)?;
+            let similar = if memory::normalize(&hit.question) == memory::normalize(question) {
+                String::new()
+            } else {
+                format!(" (domanda simile: «{}»)", hit.question)
+            };
+            let meta = format!(
+                "{MEMORY_META_PREFIX}{similar} · risposta del {}{} · nessuna richiesta al modello",
+                hit.created_at,
+                if hit.approved { " · approvata" } else { "" }
+            );
+            let _ = sink.add(AnswerEvent::new("delta", hit.answer.clone()));
+            let message_id =
+                store.add_message_with_cache(chat_id, "assistant", &hit.answer, &meta, Some(hit.id))?;
+            let _ = sink.add(AnswerEvent { kind: "done".into(), text: meta, message_id, from_memory: true });
+            return Ok(());
+        }
     }
 
     let _ = sink.add(AnswerEvent::new("status", "Preparo il contesto…"));
@@ -153,7 +254,12 @@ fn ask_inner(ws: &str, chat_id: i64, question: &str, sink: &StreamSink<AnswerEve
         usage.cached_tokens,
         usage.output_tokens
     );
-    let message_id = store.add_message(chat_id, "assistant", &answer_text, &meta)?;
-    let _ = sink.add(AnswerEvent { kind: "done".into(), text: meta, message_id });
+    let cache_id = if first_question {
+        Some(store.save_cached_answer(question, &answer_text, &meta)?)
+    } else {
+        None
+    };
+    let message_id = store.add_message_with_cache(chat_id, "assistant", &answer_text, &meta, cache_id)?;
+    let _ = sink.add(AnswerEvent { kind: "done".into(), text: meta, message_id, from_memory: false });
     Ok(())
 }

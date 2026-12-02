@@ -35,6 +35,8 @@ Future<ContextEstimate> contextEstimate({required String workspace}) =>
     RustLib.instance.api.crateApiChatContextEstimate(workspace: workspace);
 
 /// Pone una domanda nella conversazione; gli eventi arrivano su `sink`.
+/// Se la domanda apre la conversazione e la memoria ha già una risposta
+/// adatta, la usa senza chiamare il modello.
 Stream<AnswerEvent> ask({
   required String workspace,
   required PlatformInt64 chatId,
@@ -44,6 +46,37 @@ Stream<AnswerEvent> ask({
   chatId: chatId,
   question: question,
 );
+
+/// Rigenera una risposta chiedendola di nuovo al modello (ignora la memoria
+/// e aggiorna la risposta salvata). Elimina la risposta indicata e i messaggi
+/// successivi della conversazione.
+Stream<AnswerEvent> regenerate({
+  required String workspace,
+  required PlatformInt64 chatId,
+  required PlatformInt64 messageId,
+}) => RustLib.instance.api.crateApiChatRegenerate(
+  workspace: workspace,
+  chatId: chatId,
+  messageId: messageId,
+);
+
+/// Giudizio su una risposta: 1 = 👍 (approvata in memoria), -1 = 👎 (tolta
+/// dalla memoria), 0 = nessuno.
+Future<void> setFeedback({
+  required String workspace,
+  required PlatformInt64 messageId,
+  required PlatformInt64 value,
+}) => RustLib.instance.api.crateApiChatSetFeedback(
+  workspace: workspace,
+  messageId: messageId,
+  value: value,
+);
+
+Future<MemoryStats> answerMemoryStats({required String workspace}) =>
+    RustLib.instance.api.crateApiChatAnswerMemoryStats(workspace: workspace);
+
+Future<void> clearAnswerMemory({required String workspace}) =>
+    RustLib.instance.api.crateApiChatClearAnswerMemory(workspace: workspace);
 
 /// Evento della risposta in streaming.
 class AnswerEvent {
@@ -56,14 +89,19 @@ class AnswerEvent {
   /// Id del messaggio salvato (solo per "done").
   final PlatformInt64 messageId;
 
+  /// Risposta presa dalla memoria (solo per "done").
+  final bool fromMemory;
+
   const AnswerEvent({
     required this.kind,
     required this.text,
     required this.messageId,
+    required this.fromMemory,
   });
 
   @override
-  int get hashCode => kind.hashCode ^ text.hashCode ^ messageId.hashCode;
+  int get hashCode =>
+      kind.hashCode ^ text.hashCode ^ messageId.hashCode ^ fromMemory.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -72,7 +110,8 @@ class AnswerEvent {
           runtimeType == other.runtimeType &&
           kind == other.kind &&
           text == other.text &&
-          messageId == other.messageId;
+          messageId == other.messageId &&
+          fromMemory == other.fromMemory;
 }
 
 class ChatInfo {
@@ -110,12 +149,20 @@ class ChatMessage {
   final String meta;
   final String createdAt;
 
+  /// Risposta presa dalla memoria, senza chiamare il modello.
+  final bool fromMemory;
+
+  /// 1 = 👍, -1 = 👎, 0 = nessun giudizio.
+  final PlatformInt64 feedback;
+
   const ChatMessage({
     required this.id,
     required this.role,
     required this.content,
     required this.meta,
     required this.createdAt,
+    required this.fromMemory,
+    required this.feedback,
   });
 
   @override
@@ -124,7 +171,9 @@ class ChatMessage {
       role.hashCode ^
       content.hashCode ^
       meta.hashCode ^
-      createdAt.hashCode;
+      createdAt.hashCode ^
+      fromMemory.hashCode ^
+      feedback.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -135,7 +184,9 @@ class ChatMessage {
           role == other.role &&
           content == other.content &&
           meta == other.meta &&
-          createdAt == other.createdAt;
+          createdAt == other.createdAt &&
+          fromMemory == other.fromMemory &&
+          feedback == other.feedback;
 }
 
 class ContextEstimate {
@@ -161,4 +212,31 @@ class ContextEstimate {
           pinnedTokens == other.pinnedTokens &&
           budget == other.budget &&
           fullContext == other.fullContext;
+}
+
+class MemoryStats {
+  /// Risposte salvate valide per la knowledge base attuale.
+  final PlatformInt64 answers;
+  final PlatformInt64 approved;
+
+  /// Domande a cui si è risposto dalla memoria (richieste risparmiate).
+  final PlatformInt64 reuses;
+
+  const MemoryStats({
+    required this.answers,
+    required this.approved,
+    required this.reuses,
+  });
+
+  @override
+  int get hashCode => answers.hashCode ^ approved.hashCode ^ reuses.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MemoryStats &&
+          runtimeType == other.runtimeType &&
+          answers == other.answers &&
+          approved == other.approved &&
+          reuses == other.reuses;
 }

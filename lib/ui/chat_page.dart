@@ -19,10 +19,22 @@ class ChatPage extends StatefulWidget {
 }
 
 class _Msg {
-  _Msg(this.role, this.content, {this.meta = ''});
+  _Msg(
+    this.role,
+    this.content, {
+    this.meta = '',
+    this.id = 0,
+    this.fromMemory = false,
+    this.feedback = 0,
+  });
   final String role;
   String content;
   String meta;
+  int id;
+  bool fromMemory;
+
+  /// 1 = 👍, -1 = 👎, 0 = nessun giudizio.
+  int feedback;
 }
 
 class _ChatPageState extends State<ChatPage> {
@@ -61,7 +73,18 @@ class _ChatPageState extends State<ChatPage> {
       _chatId = id;
       _messages
         ..clear()
-        ..addAll(msgs.map((m) => _Msg(m.role, m.content, meta: m.meta)));
+        ..addAll(
+          msgs.map(
+            (m) => _Msg(
+              m.role,
+              m.content,
+              meta: m.meta,
+              id: m.id,
+              fromMemory: m.fromMemory,
+              feedback: m.feedback,
+            ),
+          ),
+        );
     });
     _scrollToEnd();
   }
@@ -94,43 +117,90 @@ class _ChatPageState extends State<ChatPage> {
     });
     _scrollToEnd();
 
-    _sub = chat_api
-        .ask(workspace: ws, chatId: chatId, question: q)
-        .listen(
-          (e) {
-            setState(() {
-              switch (e.kind) {
-                case 'status':
-                  _status = e.text;
-                case 'delta':
-                  _status = null;
-                  answer.content += e.text;
-                case 'done':
-                  answer.meta = e.text;
-                case 'error':
-                  answer.content +=
-                      '${answer.content.isEmpty ? '' : '\n\n'}⚠️ ${e.text}';
-                  answer.meta = 'errore';
-              }
-            });
-            _scrollToEnd();
-          },
-          onDone: () async {
-            setState(() {
-              _sub = null;
+    _listen(
+      ws,
+      chat_api.ask(workspace: ws, chatId: chatId, question: q),
+      answer,
+    );
+  }
+
+  /// Chiede di nuovo la risposta al modello, ignorando la memoria.
+  Future<void> _regenerate(_Msg m) async {
+    if (_busy || _chatId == null || m.id == 0) return;
+    final ws = _ws;
+    final i = _messages.indexOf(m);
+    final answer = _Msg('assistant', '');
+    setState(() {
+      // Restano la domanda e i messaggi precedenti; la risposta è sostituita.
+      _messages.removeRange(i, _messages.length);
+      _messages.add(answer);
+      _status = 'Invio…';
+    });
+    _scrollToEnd();
+    _listen(
+      ws,
+      chat_api.regenerate(workspace: ws, chatId: _chatId!, messageId: m.id),
+      answer,
+    );
+  }
+
+  Future<void> _feedback(_Msg m, int value) async {
+    if (m.id == 0) return;
+    final v = m.feedback == value ? 0 : value;
+    await chat_api.setFeedback(workspace: _ws, messageId: m.id, value: v);
+    setState(() => m.feedback = v);
+    if (!mounted) return;
+    if (v == 1) {
+      showMessage(
+        context,
+        'Risposta approvata: verrà riusata per domande uguali o simili.',
+      );
+    } else if (v == -1) {
+      showMessage(
+        context,
+        'Risposta tolta dalla memoria: la prossima volta verrà chiesta di nuovo al modello.',
+      );
+    }
+  }
+
+  void _listen(String ws, Stream<chat_api.AnswerEvent> stream, _Msg answer) {
+    _sub = stream.listen(
+      (e) {
+        setState(() {
+          switch (e.kind) {
+            case 'status':
+              _status = e.text;
+            case 'delta':
               _status = null;
-            });
-            final chats = await chat_api.listChats(workspace: ws);
-            if (mounted) setState(() => _chats = chats);
-          },
-          onError: (Object e) {
-            setState(() {
-              answer.content = '⚠️ ${errorText(e)}';
-              _sub = null;
-              _status = null;
-            });
-          },
-        );
+              answer.content += e.text;
+            case 'done':
+              answer.meta = e.text;
+              answer.id = e.messageId;
+              answer.fromMemory = e.fromMemory;
+            case 'error':
+              answer.content +=
+                  '${answer.content.isEmpty ? '' : '\n\n'}⚠️ ${e.text}';
+              answer.meta = 'errore';
+          }
+        });
+        _scrollToEnd();
+      },
+      onDone: () async {
+        setState(() {
+          _sub = null;
+          _status = null;
+        });
+        final chats = await chat_api.listChats(workspace: ws);
+        if (mounted) setState(() => _chats = chats);
+      },
+      onError: (Object e) {
+        setState(() {
+          answer.content = '⚠️ ${errorText(e)}';
+          _sub = null;
+          _status = null;
+        });
+      },
+    );
   }
 
   void _scrollToEnd() {
@@ -261,7 +331,11 @@ class _ChatPageState extends State<ChatPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.forum_outlined, size: 56, color: theme.colorScheme.primary),
+            Icon(
+              Icons.forum_outlined,
+              size: 56,
+              color: theme.colorScheme.primary,
+            ),
             const SizedBox(height: 12),
             Text(
               'Chiedi qualcosa sui documenti di «${state.workspace?.name ?? ''}»',
@@ -337,6 +411,16 @@ class _ChatPageState extends State<ChatPage> {
               body,
               if (!isUser && m.meta.isNotEmpty) ...[
                 const SizedBox(height: 8),
+                if (m.fromMemory)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Chip(
+                      avatar: const Icon(Icons.history, size: 16),
+                      label: const Text('Dalla memoria delle risposte'),
+                      visualDensity: VisualDensity.compact,
+                      backgroundColor: theme.colorScheme.tertiaryContainer,
+                    ),
+                  ),
                 Row(
                   children: [
                     Expanded(
@@ -347,6 +431,27 @@ class _ChatPageState extends State<ChatPage> {
                         ),
                       ),
                     ),
+                    if (m.id != 0) ...[
+                      IconButton(
+                        tooltip: 'Risposta corretta (salvala in memoria)',
+                        isSelected: m.feedback == 1,
+                        icon: const Icon(Icons.thumb_up_outlined, size: 16),
+                        selectedIcon: const Icon(Icons.thumb_up, size: 16),
+                        onPressed: _busy ? null : () => _feedback(m, 1),
+                      ),
+                      IconButton(
+                        tooltip: 'Risposta sbagliata (non riusarla)',
+                        isSelected: m.feedback == -1,
+                        icon: const Icon(Icons.thumb_down_outlined, size: 16),
+                        selectedIcon: const Icon(Icons.thumb_down, size: 16),
+                        onPressed: _busy ? null : () => _feedback(m, -1),
+                      ),
+                      IconButton(
+                        tooltip: 'Rigenera (chiedi di nuovo al modello)',
+                        icon: const Icon(Icons.refresh, size: 16),
+                        onPressed: _busy ? null : () => _regenerate(m),
+                      ),
+                    ],
                     IconButton(
                       tooltip: 'Copia risposta',
                       icon: const Icon(Icons.copy, size: 16),
@@ -384,7 +489,8 @@ class _ChatPageState extends State<ChatPage> {
                 minLines: 1,
                 maxLines: 6,
                 decoration: const InputDecoration(
-                  hintText: 'Scrivi una domanda… (Invio per inviare, '
+                  hintText:
+                      'Scrivi una domanda… (Invio per inviare, '
                       'Maiusc+Invio per andare a capo)',
                   border: OutlineInputBorder(),
                 ),
