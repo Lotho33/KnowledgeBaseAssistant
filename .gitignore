@@ -1,0 +1,25 @@
+# Documenti del committente: riservati, mai nel repository
+/esempi/
+# Profilo dati dell'istanza di sviluppo/test (può contenere documenti reali)
+/.kba-dev/
+
+# Flutter / Dart
+.dart_tool/
+.packages
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+*.iml
+.idea/
+
+# Rust
+target/
+
+# Ambiente / segreti
+.env
+*.local
+.claude/settings.local.json
+
+# OS
+.DS_Store
+Thumbs.db
