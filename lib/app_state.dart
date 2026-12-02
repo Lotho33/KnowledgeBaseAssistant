@@ -20,6 +20,10 @@ class AppState extends ChangeNotifier {
   /// Import in corso: nome del file e posizione nella coda.
   String? importing;
 
+  /// Almeno un provider LLM configurato (Gemini o OpenRouter).
+  bool get hasProvider =>
+      (settings?.hasApiKey ?? false) || (settings?.hasOpenrouterKey ?? false);
+
   app_api.WorkspaceInfo? get workspace {
     for (final w in workspaces) {
       if (w.id == workspaceId) return w;

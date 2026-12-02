@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../app_state.dart';
 import '../src/rust/api/settings.dart' as settings_api;
 import 'api_key_wizard.dart';
+import 'openrouter_guide.dart';
 import 'widgets.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -20,6 +21,8 @@ class _SettingsPageState extends State<SettingsPage> {
   final _budget = TextEditingController();
   List<settings_api.ModelOption> _models = [];
   String? _effectiveModel;
+  settings_api.OpenRouterStatus? _orStatus;
+  List<String> _chain = [];
   bool _busy = false;
   bool _loadedInstructions = false;
 
@@ -38,6 +41,22 @@ class _SettingsPageState extends State<SettingsPage> {
     );
     setState(() => _loadedInstructions = true);
     if (s?.hasApiKey ?? false) await _loadModels();
+    await _loadFallback();
+  }
+
+  Future<void> _loadFallback() async {
+    try {
+      final st = await settings_api.openrouterStatus();
+      final chain = await settings_api.fallbackChain();
+      if (mounted) {
+        setState(() {
+          _orStatus = st;
+          _chain = chain;
+        });
+      }
+    } catch (_) {
+      // Nessun provider configurato o rete assente: la sezione resta vuota.
+    }
   }
 
   Future<void> _loadModels() async {
@@ -200,6 +219,59 @@ class _SettingsPageState extends State<SettingsPage> {
             ],
           ],
         ),
+        _section(context, 'Riserva gratuita: OpenRouter (facoltativa)', [
+          const Text(
+            'Quando Gemini esaurisce le richieste del giorno o è '
+            'sovraccarico, l\'assistente passa da solo ai modelli gratuiti di '
+            'OpenRouter.',
+          ),
+          const SizedBox(height: 8),
+          if (s?.hasOpenrouterKey ?? false) ...[
+            Text(
+              _orStatus == null
+                  ? 'Chiave OpenRouter configurata.'
+                  : 'Chiave configurata · richieste gratuite oggi: '
+                        '${_orStatus!.used} usate su ${_orStatus!.limit} '
+                        '(ne restano ${_orStatus!.remaining}).',
+            ),
+            const SizedBox(height: 8),
+          ],
+          Wrap(
+            spacing: 8,
+            children: [
+              FilledButton.tonalIcon(
+                onPressed: () async {
+                  if (await showOpenRouterGuide(context)) await _loadFallback();
+                },
+                icon: const Icon(Icons.school_outlined, size: 18),
+                label: Text(
+                  s?.hasOpenrouterKey ?? false
+                      ? 'Sostituisci chiave OpenRouter'
+                      : 'Configura OpenRouter (guida)',
+                ),
+              ),
+              if (s?.hasOpenrouterKey ?? false)
+                TextButton(
+                  onPressed: () async {
+                    await settings_api.deleteOpenrouterKey();
+                    await state.refreshSettings();
+                    setState(() => _orStatus = null);
+                    await _loadFallback();
+                  },
+                  child: const Text('Rimuovi'),
+                ),
+            ],
+          ),
+          if (_chain.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text(
+              'Ordine in cui vengono provati i modelli:',
+              style: theme.textTheme.labelLarge,
+            ),
+            for (final (i, m) in _chain.indexed)
+              Text('${i + 1}. $m', style: theme.textTheme.bodySmall),
+          ],
+        ]),
         _section(context, 'Contesto', [
           const Text(
             'Quanti token di documenti inviare al massimo a ogni domanda. '

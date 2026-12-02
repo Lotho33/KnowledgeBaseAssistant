@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `cached_models`, `client`, `current_model`, `list_models_with`, `model_candidates`
+// These functions are ignored because they are not marked as `pub`: `cached`, `chat_candidates`, `client`, `clients`, `list_models_with`, `model_candidates`, `openrouter_client`
 
 Future<AppSettings> getSettings() =>
     RustLib.instance.api.crateApiSettingsGetSettings();
@@ -22,9 +22,24 @@ Future<void> deleteApiKey() =>
 Future<List<ModelOption>> listModels() =>
     RustLib.instance.api.crateApiSettingsListModels();
 
-/// Modello che verrà usato (quello scelto, o quello automatico).
+/// Modello che verrà usato per primo (quello scelto, o quello automatico).
 Future<String> effectiveModel() =>
     RustLib.instance.api.crateApiSettingsEffectiveModel();
+
+/// Catena completa dei modelli che verranno provati, in ordine.
+Future<List<String>> fallbackChain() =>
+    RustLib.instance.api.crateApiSettingsFallbackChain();
+
+/// Verifica la chiave OpenRouter, la salva e restituisce le richieste gratuite di oggi.
+Future<OpenRouterStatus> setOpenrouterKey({required String key}) =>
+    RustLib.instance.api.crateApiSettingsSetOpenrouterKey(key: key);
+
+Future<void> deleteOpenrouterKey() =>
+    RustLib.instance.api.crateApiSettingsDeleteOpenrouterKey();
+
+/// Richieste gratuite OpenRouter usate/rimaste oggi (None se non configurato).
+Future<OpenRouterStatus?> openrouterStatus() =>
+    RustLib.instance.api.crateApiSettingsOpenrouterStatus();
 
 Future<void> setModel({String? model}) =>
     RustLib.instance.api.crateApiSettingsSetModel(model: model);
@@ -50,6 +65,7 @@ String defaultInstructions() =>
 
 class AppSettings {
   final bool hasApiKey;
+  final bool hasOpenrouterKey;
 
   /// None = scelta automatica.
   final String? model;
@@ -57,13 +73,17 @@ class AppSettings {
 
   const AppSettings({
     required this.hasApiKey,
+    required this.hasOpenrouterKey,
     this.model,
     required this.contextBudget,
   });
 
   @override
   int get hashCode =>
-      hasApiKey.hashCode ^ model.hashCode ^ contextBudget.hashCode;
+      hasApiKey.hashCode ^
+      hasOpenrouterKey.hashCode ^
+      model.hashCode ^
+      contextBudget.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -71,6 +91,7 @@ class AppSettings {
       other is AppSettings &&
           runtimeType == other.runtimeType &&
           hasApiKey == other.hasApiKey &&
+          hasOpenrouterKey == other.hasOpenrouterKey &&
           model == other.model &&
           contextBudget == other.contextBudget;
 }
@@ -98,4 +119,29 @@ class ModelOption {
           id == other.id &&
           displayName == other.displayName &&
           inputTokenLimit == other.inputTokenLimit;
+}
+
+/// Richieste gratuite OpenRouter della giornata (UTC).
+class OpenRouterStatus {
+  final PlatformInt64 used;
+  final PlatformInt64 limit;
+  final PlatformInt64 remaining;
+
+  const OpenRouterStatus({
+    required this.used,
+    required this.limit,
+    required this.remaining,
+  });
+
+  @override
+  int get hashCode => used.hashCode ^ limit.hashCode ^ remaining.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OpenRouterStatus &&
+          runtimeType == other.runtimeType &&
+          used == other.used &&
+          limit == other.limit &&
+          remaining == other.remaining;
 }

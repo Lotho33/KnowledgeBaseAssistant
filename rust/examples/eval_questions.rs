@@ -16,10 +16,21 @@ fn main() -> anyhow::Result<()> {
     workspace::set_data_dir(std::path::Path::new(data))?;
     let store = workspace::open_store(ws)?;
     let g = Gemini::new(std::fs::read_to_string(key_file)?.trim())?;
+    // Riserva facoltativa: chiave OpenRouter in KBA_OPENROUTER_KEY_FILE.
+    let openrouter = std::env::var("KBA_OPENROUTER_KEY_FILE")
+        .ok()
+        .map(|f| llm::openai::OpenAiCompat::openrouter(std::fs::read_to_string(f).unwrap().trim()))
+        .transpose()?;
     let mut models = gemini::candidates(&g.list_models()?);
     if let Some(m) = a.get(5) {
         models.insert(0, m.clone());
     }
+    if let Some(o) = &openrouter {
+        for m in llm::openai::free_candidates(&o.list_models()?, 128_000) {
+            models.push(format!("{}{m}", llm::OPENROUTER_PREFIX));
+        }
+    }
+    let clients = llm::Clients { gemini: Some(g), openrouter };
     let model = models[0].clone();
     let instructions = store.get_setting("instructions")?;
     let mut report = format!("# Valutazione — {model}\n\n");
@@ -30,7 +41,7 @@ fn main() -> anyhow::Result<()> {
         let t0 = Instant::now();
         let mut text = String::new();
         let res = llm::generate_with_fallback(
-            &g,
+            &clients,
             &models,
             &p.system,
             &[Turn { role: "user".into(), text: q.clone() }],
@@ -42,7 +53,7 @@ fn main() -> anyhow::Result<()> {
         );
         let secs = t0.elapsed().as_secs_f32();
         let meta = match &res {
-            Ok((m, u)) => format!("{} · {secs:.1}s · in {} (cache {}) · out {}", m.trim_start_matches("models/"), u.prompt_tokens, u.cached_tokens, u.output_tokens),
+            Ok((m, u)) => format!("{} · {secs:.1}s · in {} (cache {}) · out {}", llm::display_name(m), u.prompt_tokens, u.cached_tokens, u.output_tokens),
             Err(e) => format!("ERRORE: {e:#}"),
         };
         println!("[{}/{}] {q} → {meta}", i + 1, qs.len());

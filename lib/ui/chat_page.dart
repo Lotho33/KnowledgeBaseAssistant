@@ -248,8 +248,7 @@ class _ChatPageState extends State<ChatPage> {
 
   Widget _welcome(AppState state) {
     final theme = Theme.of(context);
-    final ready = (state.settings?.hasApiKey ?? false) &&
-        state.documents.isNotEmpty;
+    final ready = state.hasProvider && state.documents.isNotEmpty;
     const examples = [
       'Di cosa parlano i documenti caricati?',
       'Quali documenti riguardano la gestione dei resi e cosa dicono?',
@@ -274,7 +273,7 @@ class _ChatPageState extends State<ChatPage> {
               ready
                   ? 'Le risposte citano le fonti: clicca su [D3 p.12] per aprire '
                         'il documento alla pagina giusta.'
-                  : !(state.settings?.hasApiKey ?? false)
+                  : !state.hasProvider
                   ? 'Prima configura la chiave API nelle Impostazioni.'
                   : 'Prima aggiungi dei documenti nella sezione Documenti.',
               textAlign: TextAlign.center,
@@ -367,7 +366,7 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   Widget _composer(AppState state) {
-    final enabled = (state.settings?.hasApiKey ?? false) && !_busy;
+    final enabled = state.hasProvider && !_busy;
     return Padding(
       padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
       child: Row(

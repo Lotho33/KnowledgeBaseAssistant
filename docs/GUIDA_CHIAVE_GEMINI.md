@@ -34,3 +34,18 @@ KnowledgeBaseAssistant usa **Gemini**, l'intelligenza artificiale di Google, per
 - **Limiti del piano gratuito**: Google concede un numero limitato di domande al minuto e al giorno per ogni modello. Per un uso quotidiano intenso conviene il piano a pagamento, che per questo tipo di uso costa pochi centesimi a domanda.
 - **Riservatezza**: con il piano **gratuito** Google può usare le domande e gli estratti dei documenti inviati per migliorare i propri servizi, anche con revisione umana. Con il piano a pagamento no. Se i documenti sono riservati, valuta il piano a pagamento.
 - **Sicurezza**: la chiave è personale. Non inviarla per email o chat. Se pensi che qualcuno l'abbia vista, eliminala dalla stessa pagina di AI Studio e creane una nuova.
+
+---
+
+# Facoltativo: riserva gratuita con OpenRouter
+
+Con il piano gratuito Gemini concede poche richieste al giorno per modello. Con una chiave **OpenRouter**, quando Gemini ha finito le richieste (o è sovraccarico) l'assistente passa da solo a modelli gratuiti di altri fornitori.
+
+1. Apri **https://openrouter.ai/settings/keys** (nel programma: **Impostazioni → Configura OpenRouter (guida) → Apri OpenRouter**) e accedi con «Sign in»; va bene anche l'account Google.
+2. Premi **«Create API Key»**, scrivi un nome (es. "KBA"), lascia vuoto il limite di credito e conferma.
+3. **Copia subito la chiave** (inizia con `sk-or-`): viene mostrata una sola volta.
+4. Nel programma premi **«Incolla»** e poi **«Verifica e salva»**. Nelle Impostazioni vedrai quante richieste gratuite restano oggi.
+
+Da sapere:
+- I modelli gratuiti consentono **50 richieste al giorno**; acquistando una volta almeno **10 crediti** (circa 10 $) diventano **1000 al giorno**. I modelli gratuiti non consumano i crediti.
+- **Riservatezza**: i modelli gratuiti sono offerti da fornitori diversi, alcuni dei quali possono conservare o usare i dati inviati. Le preferenze sono in https://openrouter.ai/settings/privacy.

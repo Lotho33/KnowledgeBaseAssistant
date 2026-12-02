@@ -115,13 +115,13 @@ fn ask_inner(ws: &str, chat_id: i64, question: &str, sink: &StreamSink<AnswerEve
     let instructions = store.get_setting("instructions")?;
     let prepared = answer::prepare(&store, instructions.as_deref(), question, budget)?;
 
-    let gemini = super::settings::client()?;
-    let models = super::settings::model_candidates(&gemini)?;
+    let clients = super::settings::clients()?;
+    let models = super::settings::chat_candidates(&clients)?;
     let _ = sink.add(AnswerEvent::new(
         "status",
         format!(
             "Interrogo {} (contesto {}: ~{} token)…",
-            models[0].trim_start_matches("models/"),
+            crate::llm::display_name(&models[0]),
             prepared.mode,
             prepared.context_tokens
         ),
@@ -131,7 +131,7 @@ fn ask_inner(ws: &str, chat_id: i64, question: &str, sink: &StreamSink<AnswerEve
     turns.push(Turn { role: "user".into(), text: question.to_string() });
     let mut answer_text = String::new();
     let (model, usage) = crate::llm::generate_with_fallback(
-        &gemini,
+        &clients,
         &models,
         &prepared.system,
         &turns,
@@ -147,7 +147,7 @@ fn ask_inner(ws: &str, chat_id: i64, question: &str, sink: &StreamSink<AnswerEve
 
     let meta = format!(
         "{} · contesto {} · {} token in ingresso ({} in cache) · {} in uscita",
-        model.trim_start_matches("models/"),
+        crate::llm::display_name(&model),
         prepared.mode,
         usage.prompt_tokens,
         usage.cached_tokens,

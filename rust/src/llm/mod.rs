@@ -1,4 +1,5 @@
 pub mod gemini;
+pub mod openai;
 
 #[derive(Debug, Clone)]
 pub struct Turn {
@@ -24,6 +25,43 @@ pub struct ModelInfo {
 use anyhow::Result;
 
 use gemini::{Gemini, ProviderError};
+use openai::OpenAiCompat;
+
+/// Prefisso degli id dei modelli serviti da OpenRouter.
+pub const OPENROUTER_PREFIX: &str = "openrouter:";
+
+/// Client configurati (ognuno è facoltativo).
+#[derive(Default)]
+pub struct Clients {
+    pub gemini: Option<Gemini>,
+    pub openrouter: Option<OpenAiCompat>,
+}
+
+/// Nome leggibile di un modello: "gemini-3.5-flash-lite", "OpenRouter · google/gemma…".
+pub fn display_name(model: &str) -> String {
+    match model.strip_prefix(OPENROUTER_PREFIX) {
+        Some(m) => format!("OpenRouter · {m}"),
+        None => model.trim_start_matches("models/").to_string(),
+    }
+}
+
+impl Clients {
+    fn stream(
+        &self,
+        model: &str,
+        system: &str,
+        turns: &[Turn],
+        on_delta: impl FnMut(&str) -> Result<()>,
+    ) -> Result<Usage> {
+        if let Some(m) = model.strip_prefix(OPENROUTER_PREFIX) {
+            let c = self.openrouter.as_ref().ok_or_else(|| anyhow::anyhow!("OpenRouter non configurato"))?;
+            c.stream(m, system, turns, on_delta)
+        } else {
+            let c = self.gemini.as_ref().ok_or_else(|| anyhow::anyhow!("Gemini non configurato"))?;
+            c.stream(model, system, turns, on_delta)
+        }
+    }
+}
 
 /// Modelli da saltare fino a un certo istante (quota giornaliera esaurita,
 /// modello sovraccarico o ritirato), per non sprecare tentativi a ogni domanda.
@@ -50,7 +88,7 @@ fn usable(models: &[String]) -> Vec<String> {
 /// candidato successivo. `on_status` riceve messaggi per l'utente.
 /// Restituisce il modello che ha risposto e i consumi.
 pub fn generate_with_fallback(
-    g: &Gemini,
+    g: &Clients,
     models: &[String],
     system: &str,
     turns: &[Turn],
@@ -61,7 +99,7 @@ pub fn generate_with_fallback(
     let mut last_err: Option<anyhow::Error> = None;
     let models = usable(models);
     for (i, model) in models.iter().enumerate() {
-        let name = model.trim_start_matches("models/");
+        let name = display_name(model);
         if i > 0 {
             on_status(&format!("Provo con il modello {name}…"));
         }

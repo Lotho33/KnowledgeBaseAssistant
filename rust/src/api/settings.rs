@@ -1,11 +1,23 @@
-//! Provider LLM (Gemini), chiave API e impostazioni.
+//! Provider LLM (Gemini principale, OpenRouter di riserva), chiavi API e impostazioni.
 
 use anyhow::{anyhow, Result};
 
 use crate::llm::gemini::{self, Gemini};
+use crate::llm::openai::{self, OpenAiCompat};
+use crate::llm::{Clients, ModelInfo, OPENROUTER_PREFIX};
 use crate::workspace;
 
 const PROVIDER: &str = "gemini";
+const OPENROUTER: &str = "openrouter";
+/// Contesto minimo dei modelli di riserva: i documenti fissati vanno nel prompt.
+const MIN_FALLBACK_CONTEXT: i64 = 128_000;
+
+/// Richieste gratuite OpenRouter della giornata (UTC).
+pub struct OpenRouterStatus {
+    pub used: i64,
+    pub limit: i64,
+    pub remaining: i64,
+}
 
 pub struct ModelOption {
     pub id: String,
@@ -15,6 +27,7 @@ pub struct ModelOption {
 
 pub struct AppSettings {
     pub has_api_key: bool,
+    pub has_openrouter_key: bool,
     /// None = scelta automatica.
     pub model: Option<String>,
     pub context_budget: i64,
@@ -26,27 +39,49 @@ pub(crate) fn client() -> Result<Gemini> {
     Gemini::new(&key)
 }
 
-/// Elenco modelli della chiave, tenuto in memoria per 10 minuti.
-fn cached_models(g: &Gemini) -> Result<Vec<crate::llm::ModelInfo>> {
+/// Elenchi modelli, tenuti in memoria per 10 minuti (uno per provider).
+fn cached(provider: &str, load: impl FnOnce() -> Result<Vec<ModelInfo>>) -> Result<Vec<ModelInfo>> {
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
-    static CACHE: Mutex<Option<(Instant, Vec<crate::llm::ModelInfo>)>> = Mutex::new(None);
-    let mut c = CACHE.lock().unwrap();
-    if let Some((t, m)) = c.as_ref() {
-        if t.elapsed() < Duration::from_secs(600) {
-            return Ok(m.clone());
+    static CACHE: Mutex<Vec<(String, Instant, Vec<ModelInfo>)>> = Mutex::new(Vec::new());
+    {
+        let c = CACHE.lock().unwrap();
+        if let Some((_, t, m)) = c.iter().find(|(p, _, _)| p == provider) {
+            if t.elapsed() < Duration::from_secs(600) {
+                return Ok(m.clone());
+            }
         }
     }
-    let m = g.list_models()?;
-    *c = Some((Instant::now(), m.clone()));
+    let m = load()?;
+    let mut c = CACHE.lock().unwrap();
+    c.retain(|(p, _, _)| p != provider);
+    c.push((provider.to_string(), Instant::now(), m.clone()));
     Ok(m)
 }
 
-/// Modelli da provare in ordine: quello scelto dall'utente (se c'è), poi i
-/// candidati automatici come riserva.
+fn openrouter_client() -> Result<Option<OpenAiCompat>> {
+    crate::secrets::get(OPENROUTER)?.map(|k| OpenAiCompat::openrouter(&k)).transpose()
+}
+
+/// Tutti i provider configurati. Errore se non ce n'è nessuno.
+pub(crate) fn clients() -> Result<Clients> {
+    let gemini = crate::secrets::get(PROVIDER)?.map(|k| Gemini::new(&k)).transpose()?;
+    let openrouter = openrouter_client()?;
+    if gemini.is_none() && openrouter.is_none() {
+        return Err(anyhow!("nessuna chiave API configurata: aprila nelle Impostazioni"));
+    }
+    Ok(Clients { gemini, openrouter })
+}
+
+/// Modelli Gemini da provare in ordine: quello scelto dall'utente (se c'è),
+/// poi i candidati automatici.
 pub(crate) fn model_candidates(g: &Gemini) -> Result<Vec<String>> {
-    let mut out: Vec<String> = workspace::load_settings()?.model.into_iter().collect();
-    for m in gemini::candidates(&cached_models(g)?) {
+    let mut out: Vec<String> = workspace::load_settings()?
+        .model
+        .into_iter()
+        .filter(|m| !m.starts_with(OPENROUTER_PREFIX))
+        .collect();
+    for m in gemini::candidates(&cached(PROVIDER, || g.list_models())?) {
         if !out.contains(&m) {
             out.push(m);
         }
@@ -57,14 +92,35 @@ pub(crate) fn model_candidates(g: &Gemini) -> Result<Vec<String>> {
     Ok(out)
 }
 
-pub(crate) fn current_model(g: &Gemini) -> Result<String> {
-    Ok(model_candidates(g)?.remove(0))
+/// Catena completa per la chat: Gemini, poi i modelli gratuiti di OpenRouter.
+pub(crate) fn chat_candidates(c: &Clients) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    if let Some(g) = &c.gemini {
+        match model_candidates(g) {
+            Ok(m) => out.extend(m),
+            Err(e) if c.openrouter.is_none() => return Err(e),
+            Err(_) => {}
+        }
+    }
+    if let Some(o) = &c.openrouter {
+        let models = cached(OPENROUTER, || o.list_models())?;
+        out.extend(
+            openai::free_candidates(&models, MIN_FALLBACK_CONTEXT)
+                .into_iter()
+                .map(|m| format!("{OPENROUTER_PREFIX}{m}")),
+        );
+    }
+    if out.is_empty() {
+        return Err(anyhow!("nessun modello disponibile"));
+    }
+    Ok(out)
 }
 
 pub fn get_settings() -> Result<AppSettings> {
     let s = workspace::load_settings()?;
     Ok(AppSettings {
         has_api_key: crate::secrets::get(PROVIDER)?.is_some(),
+        has_openrouter_key: crate::secrets::get(OPENROUTER)?.is_some(),
         model: s.model,
         context_budget: s.context_budget.unwrap_or(workspace::DEFAULT_CONTEXT_BUDGET),
     })
@@ -96,9 +152,32 @@ pub fn list_models() -> Result<Vec<ModelOption>> {
     list_models_with(&client()?)
 }
 
-/// Modello che verrà usato (quello scelto, o quello automatico).
+/// Modello che verrà usato per primo (quello scelto, o quello automatico).
 pub fn effective_model() -> Result<String> {
-    current_model(&client()?)
+    Ok(crate::llm::display_name(&chat_candidates(&clients()?)?[0]))
+}
+
+/// Catena completa dei modelli che verranno provati, in ordine.
+pub fn fallback_chain() -> Result<Vec<String>> {
+    Ok(chat_candidates(&clients()?)?.iter().map(|m| crate::llm::display_name(m)).collect())
+}
+
+/// Verifica la chiave OpenRouter, la salva e restituisce le richieste gratuite di oggi.
+pub fn set_openrouter_key(key: String) -> Result<OpenRouterStatus> {
+    let q = OpenAiCompat::openrouter(key.trim())?.free_quota()?;
+    crate::secrets::set(OPENROUTER, &key)?;
+    Ok(OpenRouterStatus { used: q.used, limit: q.limit, remaining: q.remaining })
+}
+
+pub fn delete_openrouter_key() -> Result<()> {
+    crate::secrets::delete(OPENROUTER)
+}
+
+/// Richieste gratuite OpenRouter usate/rimaste oggi (None se non configurato).
+pub fn openrouter_status() -> Result<Option<OpenRouterStatus>> {
+    let Some(c) = openrouter_client()? else { return Ok(None) };
+    let q = c.free_quota()?;
+    Ok(Some(OpenRouterStatus { used: q.used, limit: q.limit, remaining: q.remaining }))
 }
 
 pub fn set_model(model: Option<String>) -> Result<()> {

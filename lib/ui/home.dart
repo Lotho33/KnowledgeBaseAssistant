@@ -25,11 +25,11 @@ class _HomePageState extends State<HomePage> {
     // Al primo avvio guida l'utente: prima la chiave, poi i documenti.
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final s = context.read<AppState>();
-      if (s.settings?.hasApiKey == false) {
+      if (!s.hasProvider) {
         final saved = await showApiKeyWizard(context);
         if (!saved && mounted) setState(() => _index = 3);
       }
-      if (mounted && s.documents.isEmpty && (s.settings?.hasApiKey ?? false)) {
+      if (mounted && s.documents.isEmpty && s.hasProvider) {
         setState(() => _index = 1);
       }
     });
