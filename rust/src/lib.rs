@@ -1,0 +1,16 @@
+//! Core di KnowledgeBaseAssistant.
+//!
+//! - `api`: funzioni esposte a Flutter tramite flutter_rust_bridge
+//! - `ingest`: conversione dei documenti in Markdown canonico
+//! - `store`: archivio SQLite di un workspace
+//! - `llm`: client dei provider (Gemini)
+//! - `answer`: costruzione del contesto e delle istruzioni per le risposte
+
+pub mod answer;
+pub mod api;
+mod frb_generated;
+pub mod ingest;
+pub mod llm;
+pub mod secrets;
+pub mod store;
+pub mod workspace;

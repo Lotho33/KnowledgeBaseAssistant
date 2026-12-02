@@ -1,0 +1,37 @@
+/// Citazioni nelle risposte: `[D3 p.12]`, `[D3 §19.1.2]`, `[D3 p.12; D5 p.2]`.
+///
+/// Vengono trasformate in link Markdown `kba://doc/<id>?p=<pagina>` così che
+/// un clic apra il documento alla pagina citata.
+library;
+
+class Citation {
+  Citation(this.documentId, this.page);
+  final int documentId;
+  final int? page;
+}
+
+final _group = RegExp(r'\[(D\d+[^\[\]]*)\](?!\()');
+final _part = RegExp(r'D(\d+)([^;]*)');
+final _pageRe = RegExp(r'p(?:ag)?\.?\s*(\d+)');
+
+String linkCitations(String markdown) {
+  return markdown.replaceAllMapped(_group, (g) {
+    final inner = g.group(1)!;
+    final parts = <String>[];
+    for (final m in _part.allMatches(inner)) {
+      final label = m.group(0)!.trim().replaceAll(RegExp(r',$'), '');
+      final page = _pageRe.firstMatch(m.group(2) ?? '')?.group(1);
+      final href = 'kba://doc/${m.group(1)}${page != null ? '?p=$page' : ''}';
+      parts.add('[$label]($href)');
+    }
+    return parts.isEmpty ? g.group(0)! : parts.join(' ');
+  });
+}
+
+Citation? parseCitationLink(String? href) {
+  if (href == null || !href.startsWith('kba://doc/')) return null;
+  final uri = Uri.parse(href);
+  final id = int.tryParse(uri.pathSegments.isNotEmpty ? uri.pathSegments.last : uri.host);
+  if (id == null) return null;
+  return Citation(id, int.tryParse(uri.queryParameters['p'] ?? ''));
+}

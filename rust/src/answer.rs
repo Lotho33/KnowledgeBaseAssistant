@@ -1,0 +1,209 @@
+//! Costruzione del contesto per le risposte.
+//!
+//! Modalità:
+//! - **completa**: tutti i documenti fissati nel prompt di sistema (preferita:
+//!   nessuna informazione persa, prefisso stabile → caching del provider);
+//! - **ricerca**: se i documenti superano il budget, solo le sezioni più
+//!   pertinenti alla domanda (BM25 su SQLite FTS5).
+
+use anyhow::Result;
+
+use crate::ingest::estimate_tokens;
+use crate::store::Store;
+
+pub const DEFAULT_INSTRUCTIONS: &str = "\
+Sei l'assistente della knowledge base aziendale. Il tuo compito è aiutare chi lavora \
+a capire quale regola o documento riguarda un caso e come si esegue un'operazione.
+
+Regole:
+1. Rispondi SOLO in base ai documenti forniti. Se l'informazione non c'è, dillo \
+chiaramente (\"Non trovo questa informazione nei documenti\") e, se utile, indica quale \
+documento potrebbe contenerla. Non inventare procedure, importi, scadenze o riferimenti.
+2. Cita sempre le fonti subito dopo l'informazione, nel formato [D<numero> p.<pagina>] \
+oppure [D<numero> §<paragrafo>] (es. [D3 p.12] o [D3 §19.1.2]). Le pagine sono indicate \
+nei documenti dai marcatori <!-- p:N -->.
+3. Per le domande su COME fare qualcosa usa questa struttura, omettendo le parti vuote:
+   **In breve** (una o due frasi) · **Passi** (elenco numerato) · **Documenti o dati \
+necessari** · **Scadenze** · **Eccezioni e casi particolari** · **Fonti**.
+4. Per le domande su COSA riguarda un argomento, indica quali documenti e paragrafi ne \
+parlano e riassumi il punto essenziale di ciascuno.
+5. Se documenti diversi sono in contrasto, segnalalo e indica quale è più recente.
+6. Riporta numeri, importi e termini esattamente come scritti nei documenti.
+7. Rispondi in italiano, salvo che l'utente scriva in un'altra lingua. Sii conciso.";
+
+pub struct Prepared {
+    pub system: String,
+    pub mode: &'static str,
+    pub context_tokens: i64,
+}
+
+/// Mappa della conoscenza: per ogni documento titolo, file e indice dei titoli.
+pub fn knowledge_map(store: &Store) -> Result<String> {
+    let mut out = String::new();
+    for d in store.list_documents()? {
+        let md = store.document_markdown(d.id)?;
+        out.push_str(&format!(
+            "- D{} — {} (file: {}, {} {}{})\n",
+            d.id,
+            d.title,
+            d.filename,
+            d.page_count,
+            if d.kind == "pdf" { "pagine" } else { "parti" },
+            if d.pinned { "" } else { ", non incluso integralmente" }
+        ));
+        let headings: Vec<String> = md
+            .lines()
+            .filter_map(|l| {
+                let h = l.chars().take_while(|c| *c == '#').count();
+                (h >= 2 && h <= 3 && l[h..].starts_with(' ')).then(|| {
+                    format!("{}{}", "  ".repeat(h), l[h..].trim())
+                })
+            })
+            .take(80)
+            .collect();
+        for h in headings {
+            out.push_str(&format!("  {h}\n"));
+        }
+    }
+    Ok(out)
+}
+
+fn wrap_doc(id: i64, title: &str, filename: &str, body: &str) -> String {
+    format!(
+        "<documento id=\"D{id}\" titolo=\"{}\" file=\"{}\">\n{}\n</documento>\n\n",
+        title.replace('"', "'"),
+        filename.replace('"', "'"),
+        body.trim()
+    )
+}
+
+/// Token massimi dedicati agli estratti dei documenti non fissati.
+const SEARCH_EXTRA_TOKENS: i64 = 20_000;
+
+/// Sezioni più pertinenti alla domanda (fra i documenti accettati da `keep`),
+/// fino a `room` token.
+fn excerpts(store: &Store, question: &str, room: i64, keep: impl Fn(i64) -> bool) -> Result<String> {
+    let docs = store.list_documents()?;
+    let mut out = String::new();
+    let mut used = 0;
+    for (doc_id, path, page, text) in store.search_sections(question, 300)? {
+        if !keep(doc_id) {
+            continue;
+        }
+        let t = estimate_tokens(&text) + 30;
+        if used + t > room {
+            continue;
+        }
+        used += t;
+        let filename = docs.iter().find(|d| d.id == doc_id).map(|d| d.filename.as_str()).unwrap_or("");
+        let page_marker = page.map(|p| format!("<!-- p:{p} -->\n")).unwrap_or_default();
+        out.push_str(&wrap_doc(doc_id, &path, filename, &format!("{page_marker}{text}")));
+    }
+    Ok(out)
+}
+
+pub fn pinned_tokens(store: &Store) -> Result<i64> {
+    Ok(store
+        .list_documents()?
+        .iter()
+        .filter(|d| d.pinned)
+        .map(|d| d.token_estimate)
+        .sum())
+}
+
+pub fn prepare(store: &Store, instructions: Option<&str>, question: &str, budget: i64) -> Result<Prepared> {
+    let mut system = String::new();
+    system.push_str(DEFAULT_INSTRUCTIONS);
+    if let Some(extra) = instructions.map(str::trim).filter(|s| !s.is_empty()) {
+        system.push_str("\n\nIstruzioni specifiche di questa knowledge base:\n");
+        system.push_str(extra);
+    }
+    system.push_str("\n\n# Mappa della conoscenza\n\n");
+    system.push_str(&knowledge_map(store)?);
+    system.push_str("\n# Documenti\n\n");
+
+    let base_tokens = estimate_tokens(&system);
+    let pinned = store.pinned_documents()?;
+    let total: i64 = pinned.iter().map(|(_, _, _, md)| estimate_tokens(md)).sum();
+
+    if base_tokens + total <= budget {
+        for (id, title, filename, md) in &pinned {
+            system.push_str(&wrap_doc(*id, title, filename, md));
+        }
+        // Documenti non fissati: solo gli estratti pertinenti alla domanda.
+        let pinned_ids: Vec<i64> = pinned.iter().map(|d| d.0).collect();
+        let room = (budget - estimate_tokens(&system)).min(SEARCH_EXTRA_TOKENS);
+        let extra = excerpts(store, question, room, |id| !pinned_ids.contains(&id))?;
+        if !extra.is_empty() {
+            system.push_str(
+                "# Estratti da documenti consultabili su ricerca\n\n\
+                 (Di questi documenti seguono solo le parti più pertinenti alla domanda.)\n\n",
+            );
+            system.push_str(&extra);
+        }
+        let context_tokens = estimate_tokens(&system);
+        return Ok(Prepared { system, mode: "completa", context_tokens });
+    }
+
+    // Ricerca: sezioni più pertinenti fino al budget.
+    system.push_str(
+        "(I documenti sono troppo estesi per essere inclusi interamente: seguono solo gli \
+         estratti più pertinenti alla domanda. Se mancano informazioni, dillo.)\n\n",
+    );
+    let room = budget - base_tokens;
+    system.push_str(&excerpts(store, question, room, |_| true)?);
+    let context_tokens = estimate_tokens(&system);
+    Ok(Prepared { system, mode: "ricerca", context_tokens })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::{NewDocument, NewSection};
+
+    fn store_with_doc(md: &str) -> (tempfile::TempDir, Store) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::open(dir.path()).unwrap();
+        let sections = crate::ingest::sections_of("Manuale", md);
+        s.insert_document(
+            &NewDocument {
+                title: "Manuale",
+                filename: "manuale.pdf",
+                kind: "pdf",
+                sha256: "x",
+                original_path: "originals/x.pdf",
+                markdown: md,
+                page_count: 2,
+                token_estimate: estimate_tokens(md),
+                conversion: "local",
+                warnings: "",
+            },
+            &sections,
+        )
+        .unwrap();
+        (dir, s)
+    }
+
+    #[test]
+    fn full_mode_includes_documents_and_map() {
+        let md = "<!-- p:1 -->\n## 1.0 RESI\n\nI resi vanno registrati entro 7 giorni.\n";
+        let (_d, s) = store_with_doc(md);
+        let p = prepare(&s, Some("Siamo un'azienda di trasporti."), "resi?", 100_000).unwrap();
+        assert_eq!(p.mode, "completa");
+        assert!(p.system.contains("<documento id=\"D1\""));
+        assert!(p.system.contains("    1.0 RESI"), "{}", p.system);
+        assert!(p.system.contains("azienda di trasporti"));
+    }
+
+    #[test]
+    fn search_mode_when_over_budget() {
+        let mut md = String::from("<!-- p:1 -->\n## 1.0 RESI\n\nI resi vanno registrati entro 7 giorni.\n\n");
+        md.push_str("<!-- p:2 -->\n## 2.0 ALTRO\n\n");
+        md.push_str(&"Testo di riempimento sulle consegne. ".repeat(400));
+        let (_d, s) = store_with_doc(&md);
+        let p = prepare(&s, None, "Come registro i resi?", 2_000).unwrap();
+        assert_eq!(p.mode, "ricerca");
+        assert!(p.system.contains("entro 7 giorni"));
+        assert!(!p.system.contains(&"Testo di riempimento sulle consegne. ".repeat(50)));
+    }
+}

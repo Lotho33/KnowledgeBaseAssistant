@@ -1,0 +1,49 @@
+{
+  "name": "KnowledgeBaseAssistant",
+  "build": {
+    "dockerfile": "Dockerfile"
+  },
+  "initializeCommand": "xhost +local: || true",
+  "runArgs": [
+    "--network=host",
+    "-e", "DISPLAY=${localEnv:DISPLAY}",
+    "-v", "/tmp/.X11-unix:/tmp/.X11-unix:rw",
+    "--device=/dev/dri",
+    "--group-add=video",
+    "-v", "kba-pub-cache:/home/ubuntu/.local/share/pub-cache",
+    "-v", "kba-cargo-registry:/opt/cargo/registry"
+  ],
+  "remoteUser": "ubuntu",
+  "containerUser": "ubuntu",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "dart-code.dart-code",
+        "dart-code.flutter",
+        "rust-lang.rust-analyzer",
+        "tamasfe.even-better-toml"
+      ],
+      "settings": {
+        "dart.flutterSdkPath": "/opt/flutter",
+        "dart.checkForSdkUpdates": false,
+        "dart.openDevTools": "never",
+        "rust-analyzer.linkedProjects": ["rust/Cargo.toml"],
+        "files.watcherExclude": {
+          "**/build/**": true,
+          "**/.dart_tool/**": true,
+          "**/target/**": true
+        },
+        "[dart]": {
+          "editor.formatOnSave": true,
+          "editor.rulers": [80]
+        }
+      }
+    }
+  },
+  "remoteEnv": {
+    "HOME": "/home/ubuntu",
+    "KBA_DATA_DIR": "/workspaces/KnowledgeBaseAssistant/.kba-dev",
+    "KBA_SAMPLES_DIR": "/workspaces/KnowledgeBaseAssistant/esempi",
+    "GDK_BACKEND": "x11"
+  }
+}

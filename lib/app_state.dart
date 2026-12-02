@@ -1,0 +1,119 @@
+import 'package:material_ui/material_ui.dart';
+
+import 'src/rust/api/app.dart' as app_api;
+import 'src/rust/api/chat.dart' as chat_api;
+import 'src/rust/api/documents.dart' as doc_api;
+import 'src/rust/api/settings.dart' as settings_api;
+
+/// Stato condiviso dell'app: workspace corrente, documenti, impostazioni.
+class AppState extends ChangeNotifier {
+  AppState({required this.dataDir});
+
+  final String dataDir;
+
+  List<app_api.WorkspaceInfo> workspaces = [];
+  String? workspaceId;
+  List<doc_api.DocumentInfo> documents = [];
+  chat_api.ContextEstimate? context;
+  settings_api.AppSettings? settings;
+
+  /// Import in corso: nome del file e posizione nella coda.
+  String? importing;
+
+  app_api.WorkspaceInfo? get workspace {
+    for (final w in workspaces) {
+      if (w.id == workspaceId) return w;
+    }
+    return null;
+  }
+
+  Future<void> load() async {
+    workspaces = await app_api.listWorkspaces();
+    if (workspaces.isNotEmpty &&
+        !workspaces.any((w) => w.id == workspaceId)) {
+      workspaceId = workspaces.first.id;
+    }
+    await Future.wait([refreshDocuments(), refreshSettings()]);
+  }
+
+  Future<void> refreshSettings() async {
+    settings = await settings_api.getSettings();
+    notifyListeners();
+  }
+
+  Future<void> refreshDocuments() async {
+    final ws = workspaceId;
+    if (ws == null) return;
+    documents = await doc_api.listDocuments(workspace: ws);
+    context = await chat_api.contextEstimate(workspace: ws);
+    workspaces = await app_api.listWorkspaces();
+    notifyListeners();
+  }
+
+  Future<void> selectWorkspace(String id) async {
+    workspaceId = id;
+    documents = [];
+    notifyListeners();
+    await refreshDocuments();
+  }
+
+  Future<void> createWorkspace(String name) async {
+    final id = await app_api.createWorkspace(name: name);
+    workspaces = await app_api.listWorkspaces();
+    await selectWorkspace(id);
+  }
+
+  Future<void> renameWorkspace(String name) async {
+    await app_api.renameWorkspace(id: workspaceId!, name: name);
+    workspaces = await app_api.listWorkspaces();
+    notifyListeners();
+  }
+
+  Future<void> deleteWorkspace() async {
+    await app_api.deleteWorkspace(id: workspaceId!);
+    workspaceId = null;
+    await load();
+  }
+
+  /// Importa i file uno alla volta; restituisce gli errori per file.
+  Future<List<String>> importFiles(List<String> paths) async {
+    final errors = <String>[];
+    for (var i = 0; i < paths.length; i++) {
+      final name = paths[i].split(RegExp(r'[\\/]')).last;
+      importing = paths.length > 1
+          ? '$name (${i + 1} di ${paths.length})'
+          : name;
+      notifyListeners();
+      try {
+        await doc_api.importDocument(workspace: workspaceId!, path: paths[i]);
+      } catch (e) {
+        errors.add('$name: ${errorText(e)}');
+      }
+      await refreshDocuments();
+    }
+    importing = null;
+    notifyListeners();
+    return errors;
+  }
+
+  doc_api.DocumentInfo? documentById(int id) {
+    for (final d in documents) {
+      if (d.id == id) return d;
+    }
+    return null;
+  }
+}
+
+/// Testo leggibile di un errore proveniente da Rust.
+String errorText(Object e) {
+  final s = e.toString();
+  final m = RegExp(r'^AnyhowException\((.*)\)$', dotAll: true).firstMatch(s);
+  // Rust aggiunge talvolta un backtrace dopo il messaggio: lo omettiamo.
+  return (m?.group(1) ?? s).split('\n\nStack backtrace:').first.trim();
+}
+
+String formatTokens(int t) {
+  if (t >= 1000000) return '${(t / 1000000).toStringAsFixed(1)}M';
+  if (t >= 1000) return '${(t / 1000).round()}k';
+  return '$t';
+}

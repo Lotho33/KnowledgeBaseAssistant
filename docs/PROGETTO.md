@@ -338,3 +338,21 @@ setting(key, value)
 3. **Aggiornamento documenti**: chi carica le nuove versioni (tariffe annuali, aggiornamenti del regolamento) e con che frequenza?
 4. **Golden set**: ottenere dal committente 30+ domande reali che oggi gli vengono poste.
 5. **Licenza/modello commerciale**: progetto solo per lui o prodotto per altri clienti (impatta multi-tenant e branding)?
+
+---
+
+## 17. Stato dell'implementazione (2026-12-02)
+
+Fatto (MVP, prima iterazione):
+- Devcontainer (Flutter 3.50 + Rust + flutter_rust_bridge + PDFium), CI GitHub per Linux e Windows.
+- Core Rust: ingestione PDF/DOCX/XLSX/CSV/TXT/MD → Markdown canonico (rimozione intestazioni/piè di pagina, ricostruzione titoli e paragrafi numerati, tabelle con celle unite riempite e blocchi con intestazione ripetuta), avvisi di qualità per pagina, SQLite + FTS5, workspace multipli.
+- Risposte: modalità completa (documenti fissati) + estratti da ricerca per i documenti non fissati; ripiego automatico sulla ricerca sopra il budget; istruzioni per risposte procedurali con citazioni.
+- Gemini: verifica chiave ed elenco modelli, modello automatico, streaming, conversione AI dei PDF (immagini comprese), messaggi d'errore per quote/chiave.
+- UI: chat con citazioni cliccabili, documenti (import, fissa/non fissare, anteprima per pagina, correzione manuale, conversione AI), mappa della conoscenza, impostazioni (chiave, modello, budget, istruzioni per workspace, avviso privacy).
+
+Da fare (prossime iterazioni):
+- Prova con chiave reale e golden set del caso pilota; taratura delle istruzioni.
+- Tool strutturati per le tabelle (lookup esatto delle tariffe) — oggi le tabelle arrivano al modello come estratti Markdown.
+- Riassunto per documento nella mappa della conoscenza (generato dal modello).
+- Trascinamento dei file nella finestra, apertura del PDF originale alla pagina citata, esportazione/importazione workspace.
+- Installer (MSIX/Inno Setup, AppImage/Flatpak), icona, firma del codice.
