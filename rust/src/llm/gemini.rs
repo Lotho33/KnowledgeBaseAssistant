@@ -56,6 +56,7 @@ impl Gemini {
                     id: m["name"].as_str().unwrap_or_default().to_string(),
                     display_name: m["displayName"].as_str().unwrap_or_default().to_string(),
                     input_token_limit: m["inputTokenLimit"].as_i64().unwrap_or(0),
+                    vision: true,
                 });
             }
             match v["nextPageToken"].as_str() {
@@ -76,10 +77,13 @@ impl Gemini {
     ) -> Result<Usage> {
         let body = json!({
             "systemInstruction": { "parts": [{ "text": system }] },
-            "contents": turns.iter().map(|t| json!({
-                "role": t.role,
-                "parts": [{ "text": t.text }],
-            })).collect::<Vec<_>>(),
+            "contents": turns.iter().map(|t| {
+                let mut parts: Vec<Value> = t.images.iter().map(|i| json!({
+                    "inline_data": { "mime_type": i.mime, "data": i.base64() }
+                })).collect();
+                parts.push(json!({ "text": t.text }));
+                json!({ "role": t.role, "parts": parts })
+            }).collect::<Vec<_>>(),
             "generationConfig": { "temperature": 0.2 },
         });
         let resp = self
@@ -308,7 +312,7 @@ mod tests {
     use super::*;
 
     fn m(id: &str) -> ModelInfo {
-        ModelInfo { id: id.into(), display_name: id.into(), input_token_limit: 1_000_000 }
+        ModelInfo { id: id.into(), display_name: id.into(), input_token_limit: 1_000_000 , vision: true}
     }
 
     #[test]

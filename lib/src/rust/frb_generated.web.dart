@@ -8,6 +8,7 @@
 
 import 'api/app.dart';
 import 'api/chat.dart';
+import 'api/compile.dart';
 import 'api/documents.dart';
 import 'api/settings.dart';
 
@@ -56,6 +57,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChatMessage dco_decode_chat_message(dynamic raw);
 
   @protected
+  CompileStatus dco_decode_compile_status(dynamic raw);
+
+  @protected
   ContextEstimate dco_decode_context_estimate(dynamic raw);
 
   @protected
@@ -101,6 +105,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OpenRouterStatus? dco_decode_opt_box_autoadd_open_router_status(dynamic raw);
 
   @protected
+  SyncReport dco_decode_sync_report(dynamic raw);
+
+  @protected
   int dco_decode_u_8(dynamic raw);
 
   @protected
@@ -139,6 +146,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChatMessage sse_decode_chat_message(SseDeserializer deserializer);
+
+  @protected
+  CompileStatus sse_decode_compile_status(SseDeserializer deserializer);
 
   @protected
   ContextEstimate sse_decode_context_estimate(SseDeserializer deserializer);
@@ -192,6 +202,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  SyncReport sse_decode_sync_report(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_u_8(SseDeserializer deserializer);
 
   @protected
@@ -238,6 +251,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_chat_message(ChatMessage self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_compile_status(CompileStatus self, SseSerializer serializer);
 
   @protected
   void sse_encode_context_estimate(
@@ -307,6 +323,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     OpenRouterStatus? self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_sync_report(SyncReport self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_8(int self, SseSerializer serializer);

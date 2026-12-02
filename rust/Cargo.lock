@@ -1576,6 +1576,7 @@ dependencies = [
  "calamine",
  "chrono",
  "flutter_rust_bridge",
+ "image",
  "keyring",
  "pdfium-render",
  "quick-xml",

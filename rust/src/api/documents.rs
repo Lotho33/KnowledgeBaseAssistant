@@ -21,6 +21,21 @@ pub struct DocumentInfo {
     pub conversion: String,
     pub warnings: Vec<String>,
     pub created_at: String,
+    /// "pending" | "running" | "done" | "review" | "error" | "manual"
+    pub compile_status: String,
+    pub compile_done: i64,
+    pub compile_total: i64,
+    /// Note della compilazione (blocchi da verificare, errori).
+    pub compile_note: String,
+    /// Scheda del documento (di cosa tratta, quando consultarlo, collegamenti).
+    pub summary: String,
+}
+
+pub struct SyncReport {
+    pub added: Vec<String>,
+    pub updated: Vec<String>,
+    pub removed: Vec<String>,
+    pub errors: Vec<String>,
 }
 
 impl From<DocRow> for DocumentInfo {
@@ -36,6 +51,11 @@ impl From<DocRow> for DocumentInfo {
             conversion: d.conversion,
             warnings: d.warnings.lines().filter(|l| !l.is_empty()).map(str::to_string).collect(),
             created_at: d.created_at,
+            compile_status: d.compile_status,
+            compile_done: d.compile_done,
+            compile_total: d.compile_total,
+            compile_note: d.compile_note,
+            summary: d.summary,
         }
     }
 }
@@ -50,7 +70,8 @@ fn title_from_filename(name: &str) -> String {
     stem.replace(['_'], " ").split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Importa un file: copia l'originale, lo converte e lo indicizza.
+/// Importa un file: lo copia nella cartella «Documenti originali», ne estrae
+/// il testo e lo mette in coda per la compilazione.
 pub fn import_document(workspace: String, path: String) -> Result<DocumentInfo> {
     let src = Path::new(&path);
     let filename = src
@@ -60,16 +81,28 @@ pub fn import_document(workspace: String, path: String) -> Result<DocumentInfo> 
         .to_string();
     let bytes = std::fs::read(src).with_context(|| format!("impossibile leggere {path}"))?;
     let sha = format!("{:x}", Sha256::digest(&bytes));
-
     let mut store = workspace::open_store(&workspace)?;
     if store.find_by_sha(&sha)?.is_some() {
         bail!("«{filename}» è già presente in questa knowledge base");
     }
-    let extracted = ingest::extract(src)?;
+    let dir = store.originals_dir();
+    let name = crate::store::unique_name(&dir, &filename);
+    std::fs::write(dir.join(&name), &bytes)?;
+    match ingest_file(&mut store, &name, &sha) {
+        Ok(id) => get(&store, id),
+        Err(e) => {
+            let _ = std::fs::remove_file(dir.join(&name));
+            Err(e)
+        }
+    }
+}
 
-    let rel = format!("originals/{}.{}", &sha[..16], extracted.kind);
-    std::fs::write(store.dir.join(&rel), &bytes)?;
-
+/// Estrae e indicizza un file già presente nella cartella degli originali
+/// (`rel` relativo a quella cartella).
+fn ingest_file(store: &mut crate::store::Store, rel: &str, sha: &str) -> Result<i64> {
+    let full = store.originals_dir().join(rel);
+    let extracted = ingest::extract(&full)?;
+    let filename = Path::new(rel).file_name().and_then(|s| s.to_str()).unwrap_or(rel).to_string();
     let title = title_from_filename(&filename);
     let sections = ingest::sections_of(&title, &extracted.markdown);
     let id = store.insert_document(
@@ -77,8 +110,8 @@ pub fn import_document(workspace: String, path: String) -> Result<DocumentInfo> 
             title: &title,
             filename: &filename,
             kind: &extracted.kind,
-            sha256: &sha,
-            original_path: &rel,
+            sha256: sha,
+            original_path: &format!("{}/{rel}", crate::store::ORIGINALS_DIR),
             markdown: &extracted.markdown,
             page_count: extracted.page_count,
             token_estimate: estimate_tokens(&extracted.markdown),
@@ -92,7 +125,119 @@ pub fn import_document(workspace: String, path: String) -> Result<DocumentInfo> 
     if is_spreadsheet(&extracted.kind) && estimate_tokens(&extracted.markdown) > LARGE_TABLE_TOKENS {
         store.set_pinned(id, false)?;
     }
-    get(&store, id)
+    crate::compile::kick();
+    Ok(id)
+}
+
+/// Cartella dei documenti di partenza, da aprire con il file manager.
+pub fn originals_folder(workspace: String) -> Result<String> {
+    Ok(workspace::open_store(&workspace)?.originals_dir().to_string_lossy().to_string())
+}
+
+/// File da ignorare nella cartella: nascosti, temporanei di Office/LibreOffice.
+fn ignored(name: &str) -> bool {
+    name.starts_with('.') || name.starts_with("~$") || name.starts_with(".~lock") || name.ends_with('#')
+}
+
+fn walk(dir: &Path, base: &Path, out: &mut Vec<String>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        let name = e.file_name().to_string_lossy().to_string();
+        if ignored(&name) {
+            continue;
+        }
+        if p.is_dir() {
+            walk(&p, base, out);
+        } else if let Some(ext) = p.extension().and_then(|x| x.to_str()) {
+            if ingest::SUPPORTED_EXTENSIONS.contains(&ext.to_lowercase().as_str()) {
+                if let Ok(rel) = p.strip_prefix(base) {
+                    out.push(rel.to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+    }
+}
+
+/// Impronta dei file già letti (dimensione, data di modifica → sha), per non
+/// rileggere tutti i file a ogni controllo.
+fn file_sha(path: &Path) -> Result<String> {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    static CACHE: Mutex<Option<HashMap<std::path::PathBuf, (u64, std::time::SystemTime, String)>>> =
+        Mutex::new(None);
+    let meta = std::fs::metadata(path)?;
+    let key = (meta.len(), meta.modified()?);
+    if let Some((l, m, sha)) = CACHE.lock().unwrap().get_or_insert_with(HashMap::new).get(path) {
+        if (*l, *m) == key {
+            return Ok(sha.clone());
+        }
+    }
+    let sha = format!("{:x}", Sha256::digest(std::fs::read(path)?));
+    CACHE
+        .lock()
+        .unwrap()
+        .get_or_insert_with(HashMap::new)
+        .insert(path.to_path_buf(), (key.0, key.1, sha.clone()));
+    Ok(sha)
+}
+
+/// Allinea la knowledge base alla cartella «Documenti originali»: aggiunge i
+/// file nuovi, ricompila quelli modificati, toglie quelli eliminati.
+pub fn sync_originals(workspace: String) -> Result<SyncReport> {
+    let mut store = workspace::open_store(&workspace)?;
+    let base = store.originals_dir();
+    let prefix = format!("{}/", crate::store::ORIGINALS_DIR);
+    let mut files = Vec::new();
+    walk(&base, &base, &mut files);
+    let known = store.document_files()?;
+    let mut report = SyncReport { added: vec![], updated: vec![], removed: vec![], errors: vec![] };
+
+    for rel in &files {
+        let full = base.join(rel);
+        let sha = match file_sha(&full) {
+            Ok(s) => s,
+            Err(e) => {
+                report.errors.push(format!("{rel}: {e}"));
+                continue;
+            }
+        };
+        let path = format!("{prefix}{rel}");
+        if let Some((id, _, old_sha)) = known.iter().find(|(_, p, _)| *p == path) {
+            if *old_sha != sha {
+                // File modificato: nuovo testo e nuova compilazione.
+                match ingest::extract(&full) {
+                    Ok(x) => {
+                        let title = title_from_filename(rel);
+                        let sections = ingest::sections_of(&title, &x.markdown);
+                        store.replace_source(*id, &sha, &x.markdown, x.page_count, &x.warnings.join("\n"), &sections)?;
+                        report.updated.push(rel.clone());
+                    }
+                    Err(e) => report.errors.push(format!("{rel}: {e:#}")),
+                }
+            }
+            continue;
+        }
+        if let Some((id, old_path, _)) = known.iter().find(|(_, _, s)| *s == sha) {
+            // Stesso contenuto con un altro nome o in un'altra sottocartella.
+            if !files.iter().any(|f| format!("{prefix}{f}") == *old_path) {
+                store.set_original_path(*id, &path)?;
+            }
+            continue;
+        }
+        match ingest_file(&mut store, rel, &sha) {
+            Ok(_) => report.added.push(rel.clone()),
+            Err(e) => report.errors.push(format!("{rel}: {e:#}")),
+        }
+    }
+    // Documenti il cui file non c'è più.
+    for (id, path, _) in store.document_files()? {
+        if !store.dir.join(&path).exists() {
+            store.forget_document(id)?;
+            report.removed.push(path.trim_start_matches(&prefix).to_string());
+        }
+    }
+    Ok(report)
 }
 
 const LARGE_TABLE_TOKENS: i64 = 20_000;
@@ -147,58 +292,8 @@ pub fn update_document_markdown(workspace: String, id: i64, markdown: String) ->
     let doc = get(&store, id)?;
     let sections = ingest::sections_of(&doc.title, &markdown);
     store.replace_markdown(id, &markdown, estimate_tokens(&markdown), "manual", "", &sections)?;
-    get(&store, id)
-}
-
-const AI_CONVERSION_PROMPT: &str = "\
-Converti questo documento PDF in Markdown fedele e completo, pensato per essere letto da un \
-altro modello linguistico che dovrà rispondere a domande sul contenuto.
-
-Regole:
-- Prima del contenuto di ogni pagina scrivi il marcatore <!-- p:N --> (N = numero di pagina, da 1).
-- Mantieni TUTTO il testo, senza riassumere. Correggi solo parole unite o spezzate dall'estrazione.
-- Usa i titoli Markdown (##, ###) per i titoli del documento, conservando la numerazione dei paragrafi (es. \"19.1.2\").
-- Elenchi come elenchi Markdown; tabelle come tabelle Markdown, ripetendo nelle righe i valori delle celle unite.
-- Per ogni immagine, schema, foto o screenshot significativo scrivi una descrizione dettagliata in \
-un blocco che inizia con \"> **Immagine:**\": cosa mostra, testi leggibili, campi, valori, e perché \
-è rilevante (es. se un documento d'esempio è valido o no e perché).
-- Ignora intestazioni e piè di pagina ripetuti.
-- Rispondi solo con il Markdown, senza commenti.";
-
-/// Riconverte un PDF facendolo leggere al modello (utile per documenti con
-/// immagini, scansioni o estrazione locale difettosa).
-pub fn convert_document_with_ai(workspace: String, id: i64) -> Result<DocumentInfo> {
-    let mut store = workspace::open_store(&workspace)?;
-    let doc = get(&store, id)?;
-    if doc.kind != "pdf" {
-        bail!("la conversione AI è disponibile solo per i PDF");
-    }
-    let (rel, _) = store.document_original(id)?;
-    let pdf = std::fs::read(store.dir.join(rel))?;
-    let gemini = super::settings::client()?;
-    let mut result = None;
-    for model in super::settings::model_candidates(&gemini)? {
-        match gemini.pdf_to_markdown(&model, &pdf, AI_CONVERSION_PROMPT) {
-            Ok(md) => {
-                result = Some(Ok(md));
-                break;
-            }
-            Err(e) => {
-                let retry_other = matches!(
-                    e.downcast_ref::<crate::llm::gemini::ProviderError>(),
-                    Some(crate::llm::gemini::ProviderError::DailyQuota { .. })
-                        | Some(crate::llm::gemini::ProviderError::Unavailable { .. })
-                );
-                result = Some(Err(e));
-                if !retry_other {
-                    break;
-                }
-            }
-        }
-    }
-    let md = result.expect("almeno un modello")?;
-    let sections = ingest::sections_of(&doc.title, &md);
-    store.replace_markdown(id, &md, estimate_tokens(&md), "ai", "", &sections)?;
+    // Le correzioni a mano non vengono sovrascritte dalla compilazione.
+    store.set_compile_state(id, "manual", 0, 0, "")?;
     get(&store, id)
 }
 

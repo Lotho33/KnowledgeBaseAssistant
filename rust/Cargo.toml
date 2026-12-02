@@ -12,6 +12,7 @@ flutter_rust_bridge = "=2.13.0"
 anyhow = "1"
 base64 = "0.22"
 calamine = "0.39"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 keyring = { version = "3", features = ["sync-secret-service", "crypto-rust", "windows-native"] }
 pdfium-render = "0.9"

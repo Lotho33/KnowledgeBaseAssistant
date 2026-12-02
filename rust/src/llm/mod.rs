@@ -6,6 +6,32 @@ pub struct Turn {
     /// "user" oppure "model".
     pub role: String,
     pub text: String,
+    /// Immagini allegate (solo per i messaggi dell'utente).
+    pub images: Vec<InlineImage>,
+}
+
+impl Turn {
+    pub fn user(text: impl Into<String>) -> Self {
+        Self { role: "user".into(), text: text.into(), images: Vec::new() }
+    }
+
+    pub fn model(text: impl Into<String>) -> Self {
+        Self { role: "model".into(), text: text.into(), images: Vec::new() }
+    }
+}
+
+/// Immagine da inviare al modello (es. una pagina di PDF renderizzata).
+#[derive(Debug, Clone)]
+pub struct InlineImage {
+    pub mime: String,
+    pub data: Vec<u8>,
+}
+
+impl InlineImage {
+    pub fn base64(&self) -> String {
+        use base64::Engine;
+        base64::engine::general_purpose::STANDARD.encode(&self.data)
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -20,6 +46,8 @@ pub struct ModelInfo {
     pub id: String,
     pub display_name: String,
     pub input_token_limit: i64,
+    /// Accetta immagini in ingresso.
+    pub vision: bool,
 }
 
 use anyhow::Result;

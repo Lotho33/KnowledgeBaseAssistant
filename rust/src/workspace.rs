@@ -40,6 +40,10 @@ pub struct Settings {
     pub model: Option<String>,
     /// Token massimi da mettere nel contesto prima di passare alla ricerca.
     pub context_budget: Option<i64>,
+    /// Fornitore per la compilazione della knowledge base: "gemini" (Gemini,
+    /// poi OpenRouter), "openrouter" (OpenRouter, poi Gemini) o
+    /// "openrouter_only". None = "gemini".
+    pub compile_provider: Option<String>,
 }
 
 pub const DEFAULT_CONTEXT_BUDGET: i64 = 250_000;

@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../app_state.dart';
 import '../src/rust/api/chat.dart' as chat_api;
+import '../src/rust/api/compile.dart' as compile_api;
 import '../src/rust/api/settings.dart' as settings_api;
 import 'api_key_wizard.dart';
 import 'openrouter_guide.dart';
@@ -324,6 +325,74 @@ class _SettingsPageState extends State<SettingsPage> {
               for (final (i, m) in _chain.indexed)
                 Text('${i + 1}. $m', style: theme.textTheme.bodySmall),
             ],
+          ],
+        ),
+        _section(
+          context,
+          'Compilazione della knowledge base',
+          icon: Icons.auto_awesome_motion_rounded,
+          [
+            const Text(
+              'I documenti vengono rielaborati in background in una knowledge '
+              'base pulita: le pagine dei PDF vengono lette come immagini '
+              '(tabelle, schemi, esempi di moduli), il risultato viene '
+              'controllato contro il testo originale e ogni documento riceve '
+              'una scheda. Scegli con quale servizio farlo: usare OpenRouter '
+              'lascia le richieste Gemini libere per le domande.',
+            ),
+            const SizedBox(height: 12),
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(
+                  value: 'gemini',
+                  label: Text('Gemini, poi OpenRouter'),
+                ),
+                ButtonSegment(
+                  value: 'openrouter',
+                  label: Text('OpenRouter, poi Gemini'),
+                ),
+                ButtonSegment(
+                  value: 'openrouter_only',
+                  label: Text('Solo OpenRouter'),
+                ),
+              ],
+              selected: {s?.compileProvider ?? 'gemini'},
+              showSelectedIcon: false,
+              onSelectionChanged: (v) async {
+                await settings_api.setCompileProvider(provider: v.first);
+                await state.refreshSettings();
+              },
+            ),
+            if ((s?.compileProvider ?? 'gemini') != 'gemini' &&
+                !(s?.hasOpenrouterKey ?? false))
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  'Serve la chiave OpenRouter (sezione sopra).',
+                  style: TextStyle(color: theme.colorScheme.error),
+                ),
+              ),
+            const SizedBox(height: 12),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                onPressed: () async {
+                  final ok = await confirm(
+                    context,
+                    title: 'Ricompilare tutti i documenti?',
+                    message:
+                        'Tutti i documenti verranno rielaborati da capo. '
+                        'Consuma richieste del provider e può richiedere ore.',
+                    action: 'Ricompila',
+                  );
+                  if (!ok) return;
+                  await compile_api.recompileAll(workspace: state.workspaceId!);
+                  await state.refreshDocuments();
+                },
+                icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                label: const Text('Ricompila tutto'),
+              ),
+            ),
           ],
         ),
         _section(

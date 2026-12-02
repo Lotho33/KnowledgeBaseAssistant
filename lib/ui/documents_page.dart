@@ -1,8 +1,10 @@
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../app_state.dart';
+import '../src/rust/api/compile.dart' as compile_api;
 import '../src/rust/api/documents.dart' as doc_api;
 import 'document_viewer.dart';
 import 'widgets.dart';
@@ -15,8 +17,6 @@ class DocumentsPage extends StatefulWidget {
 }
 
 class _DocumentsPageState extends State<DocumentsPage> {
-  final Set<int> _converting = {};
-
   Future<void> _add() async {
     final state = context.read<AppState>();
     final files = await openFiles(
@@ -54,33 +54,49 @@ class _DocumentsPageState extends State<DocumentsPage> {
     }
   }
 
-  Future<void> _convertWithAi(doc_api.DocumentInfo d) async {
+  Future<void> _recompile(doc_api.DocumentInfo d) async {
     final state = context.read<AppState>();
     final ok = await confirm(
       context,
-      title: 'Convertire «${d.title}» con l\'AI?',
+      title: 'Compilare di nuovo «${d.title}»?',
       message:
-          'Il PDF viene inviato al modello, che lo legge come una persona '
-          '(immagini, schemi e screenshot compresi) e lo riscrive in testo '
-          'strutturato. Utile per documenti con molte immagini o con testo '
-          'estratto male. Può richiedere qualche minuto e consuma quota del '
-          'provider.',
-      action: 'Converti',
+          'Il documento viene rielaborato da capo dall\'AI (pagine, tabelle, '
+          'immagini e scheda). Consuma richieste del provider.'
+          '${d.compileStatus == 'manual' ? ' Le correzioni fatte a mano verranno sostituite.' : ''}',
+      action: 'Compila',
     );
     if (!ok) return;
-    setState(() => _converting.add(d.id));
-    try {
-      await doc_api.convertDocumentWithAi(
-        workspace: state.workspaceId!,
-        id: d.id,
-      );
-      await state.refreshDocuments();
-      if (mounted) showMessage(context, '«${d.title}» convertito con l\'AI');
-    } catch (e) {
-      if (mounted) showMessage(context, errorText(e), error: true);
-    } finally {
-      if (mounted) setState(() => _converting.remove(d.id));
-    }
+    await compile_api.recompileDocument(
+      workspace: state.workspaceId!,
+      id: d.id,
+    );
+    await state.refreshDocuments();
+  }
+
+  Future<void> _openFolder() async {
+    final state = context.read<AppState>();
+    final path = await doc_api.originalsFolder(workspace: state.workspaceId!);
+    final ok = await launchUrl(Uri.directory(path));
+    if (!ok && mounted) showMessage(context, 'Cartella: $path');
+  }
+
+  Future<void> _sync() async {
+    final r = await context.read<AppState>().syncOriginals();
+    if (!mounted || r == null) return;
+    final parts = [
+      if (r.added.isNotEmpty) '${r.added.length} aggiunti',
+      if (r.updated.isNotEmpty) '${r.updated.length} aggiornati',
+      if (r.removed.isNotEmpty) '${r.removed.length} rimossi',
+    ];
+    showMessage(
+      context,
+      r.errors.isNotEmpty
+          ? 'Problemi con alcuni file:\n${r.errors.join('\n')}'
+          : parts.isEmpty
+          ? 'La knowledge base è allineata alla cartella dei documenti'
+          : 'Documenti ${parts.join(', ')}',
+      error: r.errors.isNotEmpty,
+    );
   }
 
   Future<void> _onMenu(doc_api.DocumentInfo d, String action) async {
@@ -90,8 +106,11 @@ class _DocumentsPageState extends State<DocumentsPage> {
       switch (action) {
         case 'view':
           await openDocument(context, d.id);
-        case 'ai':
-          await _convertWithAi(d);
+        case 'recompile':
+          await _recompile(d);
+        case 'original':
+          final p = await doc_api.documentOriginalPath(workspace: ws, id: d.id);
+          await launchUrl(Uri.file(p));
         case 'rename':
           final t = await promptText(
             context,
@@ -107,7 +126,9 @@ class _DocumentsPageState extends State<DocumentsPage> {
           final ok = await confirm(
             context,
             title: 'Eliminare «${d.title}»?',
-            message: 'Il documento verrà rimosso dalla knowledge base.',
+            message:
+                'Il documento verrà rimosso dalla knowledge base e il file '
+                'eliminato dalla cartella dei documenti originali.',
             action: 'Elimina',
           );
           if (ok) {
@@ -142,9 +163,12 @@ class _DocumentsPageState extends State<DocumentsPage> {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        'I documenti «sempre nel contesto» vengono letti '
-                        'integralmente dal modello a ogni domanda; gli altri '
-                        'vengono consultati tramite ricerca.',
+                        'I documenti originali restano intatti nella loro '
+                        'cartella; l\'assistente li compila in una knowledge '
+                        'base pulita (testo, tabelle, immagini descritte) ed '
+                        'è quella che legge. I documenti «sempre nel '
+                        'contesto» vengono letti integralmente a ogni '
+                        'domanda, gli altri tramite ricerca.',
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                           color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
@@ -153,6 +177,18 @@ class _DocumentsPageState extends State<DocumentsPage> {
                   ),
                 ),
                 const SizedBox(width: 16),
+                OutlinedButton.icon(
+                  onPressed: _openFolder,
+                  icon: const Icon(Icons.folder_open_rounded),
+                  label: const Text('Apri cartella documenti'),
+                ),
+                const SizedBox(width: 8),
+                IconButton(
+                  tooltip: 'Rileggi la cartella dei documenti',
+                  onPressed: _sync,
+                  icon: const Icon(Icons.sync_rounded),
+                ),
+                const SizedBox(width: 8),
                 FilledButton.icon(
                   onPressed: state.importing == null ? _add : null,
                   icon: const Icon(Icons.add),
@@ -176,6 +212,7 @@ class _DocumentsPageState extends State<DocumentsPage> {
                 ],
               ),
             ),
+          if (docs.isNotEmpty) _compileBanner(state),
           const SizedBox(height: 8),
           Expanded(
             child: docs.isEmpty
@@ -220,9 +257,9 @@ class _DocumentsPageState extends State<DocumentsPage> {
 
   Widget _tile(doc_api.DocumentInfo d) {
     final state = context.read<AppState>();
-    final converting = _converting.contains(d.id);
+    final theme = Theme.of(context);
+    final c = theme.colorScheme;
     final unit = d.kind == 'pdf' ? 'pag.' : 'parti';
-    final c = Theme.of(context).colorScheme;
     final (bg, fg) = switch (d.kind) {
       'pdf' => (const Color(0xFFE5484D), Colors.white),
       'docx' => (const Color(0xFF3E63DD), Colors.white),
@@ -233,108 +270,330 @@ class _DocumentsPageState extends State<DocumentsPage> {
       'csv' => (const Color(0xFF30A46C), Colors.white),
       _ => (c.secondaryContainer, c.onSecondaryContainer),
     };
+    final about = _aboutLine(d.summary);
     return Card(
       clipBehavior: Clip.antiAlias,
-      child: ListTile(
-        contentPadding: const EdgeInsets.fromLTRB(14, 6, 8, 6),
-        leading: Container(
-          width: 42,
-          height: 42,
-          decoration: BoxDecoration(
-            color: bg.withValues(alpha: 0.9),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Icon(kindIcon(d.kind), color: fg, size: 22),
-        ),
-        title: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-              margin: const EdgeInsets.only(right: 8),
-              decoration: BoxDecoration(
-                color: c.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Text(
-                'D${d.id}',
-                style: Theme.of(context).textTheme.labelMedium
-                    ?.copyWith(fontWeight: FontWeight.w700),
-              ),
-            ),
-            Expanded(
-              child: Text(
-                d.title,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.w600),
-              ),
-            ),
-          ],
-        ),
-        subtitle: Text(
-          '${kindLabel(d.kind)} · ${d.pageCount} $unit · '
-          '~${formatTokens(d.tokenEstimate.toInt())} token'
-          '${d.conversion == 'ai' ? ' · convertito con AI' : ''}'
-          '${d.conversion == 'manual' ? ' · corretto a mano' : ''}',
-        ),
+      child: InkWell(
         onTap: () => openDocument(context, d.id),
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (d.warnings.isNotEmpty)
-              Tooltip(
-                message: d.warnings.join('\n'),
-                child: Icon(
-                  Icons.warning_amber,
-                  color: Theme.of(context).colorScheme.tertiary,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: bg.withValues(alpha: 0.9),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(kindIcon(d.kind), color: fg, size: 22),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 1,
+                          ),
+                          margin: const EdgeInsets.only(right: 8),
+                          decoration: BoxDecoration(
+                            color: c.surfaceContainerHighest,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            'D${d.id}',
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: Text(
+                            d.title,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '${kindLabel(d.kind)} · ${d.pageCount} $unit · '
+                      '~${formatTokens(d.tokenEstimate.toInt())} token · '
+                      '${d.filename}',
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: c.onSurfaceVariant,
+                      ),
+                    ),
+                    if (about != null) ...[
+                      const SizedBox(height: 6),
+                      Tooltip(
+                        message: d.summary.replaceAll('**', ''),
+                        child: Text(
+                          about,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ),
+                    ],
+                    if (d.compileStatus == 'running' && d.compileTotal > 0) ...[
+                      const SizedBox(height: 8),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: LinearProgressIndicator(
+                          value: d.compileDone / d.compileTotal,
+                          minHeight: 5,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
-            if (converting)
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 12),
-                child: SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-              ),
-            const SizedBox(width: 8),
-            Text(
-              'Sempre nel contesto',
-              style: Theme.of(context).textTheme.labelSmall
-                  ?.copyWith(color: c.onSurfaceVariant),
-            ),
-            const SizedBox(width: 6),
-            Tooltip(
-              message: d.pinned
-                  ? 'Letto integralmente a ogni domanda'
-                  : 'Consultato tramite ricerca',
-              child: Switch(
-                value: d.pinned,
-                onChanged: (v) async {
-                  await doc_api.setDocumentPinned(
-                    workspace: state.workspaceId!,
-                    id: d.id,
-                    pinned: v,
-                  );
-                  await state.refreshDocuments();
-                },
-              ),
-            ),
-            PopupMenuButton<String>(
-              onSelected: (a) => _onMenu(d, a),
-              itemBuilder: (_) => [
-                const PopupMenuItem(value: 'view', child: Text('Anteprima')),
-                if (d.kind == 'pdf')
-                  PopupMenuItem(
-                    value: 'ai',
-                    enabled: !converting,
-                    child: const Text('Converti con AI (immagini, scansioni)'),
+              const SizedBox(width: 12),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  _statusChip(d),
+                  const SizedBox(height: 6),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        'Sempre nel contesto',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: c.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Tooltip(
+                        message: d.pinned
+                            ? 'Letto integralmente a ogni domanda'
+                            : 'Consultato tramite ricerca',
+                        child: Switch(
+                          value: d.pinned,
+                          onChanged: (v) async {
+                            await doc_api.setDocumentPinned(
+                              workspace: state.workspaceId!,
+                              id: d.id,
+                              pinned: v,
+                            );
+                            await state.refreshDocuments();
+                          },
+                        ),
+                      ),
+                      PopupMenuButton<String>(
+                        onSelected: (a) => _onMenu(d, a),
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(
+                            value: 'view',
+                            child: Text('Anteprima (versione compilata)'),
+                          ),
+                          PopupMenuItem(
+                            value: 'original',
+                            child: Text('Apri originale'),
+                          ),
+                          PopupMenuItem(
+                            value: 'recompile',
+                            child: Text('Compila di nuovo'),
+                          ),
+                          PopupMenuItem(
+                            value: 'rename',
+                            child: Text('Rinomina…'),
+                          ),
+                          PopupMenuItem(
+                            value: 'delete',
+                            child: Text('Elimina…'),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
-                const PopupMenuItem(value: 'rename', child: Text('Rinomina…')),
-                const PopupMenuItem(value: 'delete', child: Text('Elimina…')),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Prima riga della scheda («Di cosa tratta: …»), senza Markdown.
+  String? _aboutLine(String summary) {
+    for (final l in summary.split('\n')) {
+      final t = l.replaceAll('**', '').trim();
+      if (t.toLowerCase().startsWith('di cosa tratta')) {
+        return t.substring(t.indexOf(':') + 1).trim();
+      }
+    }
+    return null;
+  }
+
+  Widget _statusChip(doc_api.DocumentInfo d) {
+    final c = Theme.of(context).colorScheme;
+    final (
+      IconData icon,
+      String label,
+      Color color,
+    ) = switch (d.compileStatus) {
+      'done' => (Icons.verified_rounded, 'Compilato', const Color(0xFF30A46C)),
+      'review' => (
+        Icons.rule_rounded,
+        'Compilato, da verificare',
+        const Color(0xFFE5A50A),
+      ),
+      'running' => (
+        Icons.autorenew_rounded,
+        d.compileTotal > 0
+            ? 'Compilazione ${d.compileDone}/${d.compileTotal}'
+            : 'Compilazione…',
+        c.primary,
+      ),
+      'error' => (Icons.error_outline_rounded, 'Errore', c.error),
+      'manual' => (Icons.edit_note_rounded, 'Corretto a mano', c.tertiary),
+      _ => (Icons.schedule_rounded, 'In coda', c.onSurfaceVariant),
+    };
+    final note = [
+      if (d.compileNote.isNotEmpty) d.compileNote,
+      if (d.compileStatus == 'pending' && d.warnings.isNotEmpty)
+        'Estrazione: ${d.warnings.join('; ')}',
+    ].join('\n');
+    final chip = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: color),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: Theme.of(context).textTheme.labelSmall
+                ?.copyWith(color: color, fontWeight: FontWeight.w600),
+          ),
+        ],
+      ),
+    );
+    return note.isEmpty ? chip : Tooltip(message: note, child: chip);
+  }
+
+  /// Riquadro con lo stato della compilazione della knowledge base.
+  Widget _compileBanner(AppState state) {
+    final theme = Theme.of(context);
+    final c = theme.colorScheme;
+    final st = state.compile;
+    final docs = state.documents;
+    final pending = docs
+        .where(
+          (d) => d.compileStatus == 'pending' || d.compileStatus == 'running',
+        )
+        .length;
+    final review = docs.where((d) => d.compileStatus == 'review').length;
+    final errors = docs.where((d) => d.compileStatus == 'error').length;
+    final compiled = docs.length - pending - errors;
+
+    late final IconData icon;
+    late final String title;
+    String detail = '';
+    Widget? action;
+    double? progress;
+    if (st != null && st.paused) {
+      icon = Icons.pause_circle_outline_rounded;
+      title = 'Compilazione in pausa';
+      detail = '$pending documenti in attesa.';
+      action = FilledButton.tonalIcon(
+        onPressed: () => compile_api.setCompilationPaused(paused: false),
+        icon: const Icon(Icons.play_arrow_rounded),
+        label: const Text('Riprendi'),
+      );
+    } else if (st != null && st.waitingUntil != null && pending > 0) {
+      icon = Icons.hourglass_top_rounded;
+      title = 'Compilazione in attesa';
+      detail = st.message;
+      action = TextButton(
+        onPressed: compile_api.retryCompilationNow,
+        child: const Text('Riprova ora'),
+      );
+    } else if (st != null && st.active) {
+      icon = Icons.auto_awesome_rounded;
+      title =
+          'Compilo la knowledge base · $compiled di ${docs.length} documenti pronti';
+      detail = st.message;
+      progress = st.total > 0 ? st.done / st.total : null;
+      action = TextButton.icon(
+        onPressed: () => compile_api.setCompilationPaused(paused: true),
+        icon: const Icon(Icons.pause_rounded),
+        label: const Text('Pausa'),
+      );
+    } else if (pending > 0) {
+      icon = Icons.schedule_rounded;
+      title = '$pending documenti da compilare';
+      detail = st?.message.isNotEmpty == true
+          ? st!.message
+          : 'La compilazione parte a breve.';
+    } else {
+      icon = Icons.verified_rounded;
+      title = 'Knowledge base compilata';
+      detail = [
+        '${docs.length} documenti pronti',
+        if (review > 0) '$review da verificare (vedi le note sui documenti)',
+        if (errors > 0) '$errors con errori',
+      ].join(' · ');
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 8, 24, 4),
+      child: Card(
+        color: c.primaryContainer.withValues(alpha: 0.35),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(icon, color: c.primary),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(title, style: theme.textTheme.titleSmall),
+                        if (detail.isNotEmpty)
+                          Text(
+                            detail,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: c.onSurfaceVariant,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  ?action,
+                ],
+              ),
+              if (st != null && st.active) ...[
+                const SizedBox(height: 10),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: LinearProgressIndicator(value: progress, minHeight: 5),
+                ),
               ],
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

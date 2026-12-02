@@ -71,6 +71,9 @@ impl OpenAiCompat {
                 id: m["id"].as_str().unwrap_or_default().to_string(),
                 display_name: m["name"].as_str().unwrap_or_default().to_string(),
                 input_token_limit: m["context_length"].as_i64().unwrap_or(0),
+                vision: m["architecture"]["input_modalities"]
+                    .as_array()
+                    .is_some_and(|a| a.iter().any(|x| x.as_str() == Some("image"))),
             })
             .collect())
     }
@@ -85,7 +88,20 @@ impl OpenAiCompat {
         let mut messages = vec![json!({ "role": "system", "content": system })];
         for t in turns {
             let role = if t.role == "model" { "assistant" } else { "user" };
-            messages.push(json!({ "role": role, "content": t.text }));
+            if t.images.is_empty() {
+                messages.push(json!({ "role": role, "content": t.text }));
+            } else {
+                let mut content: Vec<Value> = t
+                    .images
+                    .iter()
+                    .map(|i| json!({
+                        "type": "image_url",
+                        "image_url": { "url": format!("data:{};base64,{}", i.mime, i.base64()) }
+                    }))
+                    .collect();
+                content.push(json!({ "type": "text", "text": t.text }));
+                messages.push(json!({ "role": role, "content": content }));
+            }
         }
         let body = json!({
             "model": model,
@@ -185,12 +201,29 @@ pub fn free_candidates(models: &[ModelInfo], min_context: i64) -> Vec<String> {
     v.into_iter().take(3).map(|m| m.id.clone()).collect()
 }
 
+/// Modelli gratuiti che accettano immagini, per la compilazione dei PDF
+/// (le pagine vengono inviate come immagini). In ordine di preferenza.
+pub fn free_vision_candidates(models: &[ModelInfo]) -> Vec<String> {
+    let excluded = ["toolcall", "1.7b", "guard", "embed", "decider", "rerank"];
+    let preferred = ["google/gemma", "nvidia/nemotron-3.5-super-vl", "qwen", "mistral", "meta-llama"];
+    let mut v: Vec<&ModelInfo> = models
+        .iter()
+        .filter(|m| m.id.ends_with(":free") && m.vision && m.input_token_limit >= 32_000)
+        .filter(|m| !excluded.iter().any(|x| m.id.contains(x)))
+        .collect();
+    v.sort_by_key(|m| {
+        let pref = preferred.iter().position(|p| m.id.starts_with(p)).unwrap_or(preferred.len());
+        (pref, m.id.contains("preview"), -m.input_token_limit)
+    });
+    v.into_iter().take(3).map(|m| m.id.clone()).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn m(id: &str, ctx: i64) -> ModelInfo {
-        ModelInfo { id: id.into(), display_name: id.into(), input_token_limit: ctx }
+        ModelInfo { id: id.into(), display_name: id.into(), input_token_limit: ctx, vision: false }
     }
 
     #[test]

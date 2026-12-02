@@ -59,3 +59,33 @@ pub fn extract(path: &Path) -> Result<(String, i64, Vec<String>)> {
     let (md, warnings) = super::structure::pages_to_markdown(&pages);
     Ok((md, pages.len() as i64, warnings))
 }
+
+/// Pagine (numerate da 1) renderizzate come JPEG, larghe `width` pixel:
+/// servono al modello per «vedere» tabelle, immagini e scansioni.
+pub fn render_pages_jpeg(path: &Path, pages: &[usize], width: i32) -> Result<Vec<Vec<u8>>> {
+    let pdfium = pdfium()?;
+    let doc = pdfium
+        .load_pdf_from_file(path, None)
+        .with_context(|| format!("impossibile aprire il PDF {}", path.display()))?;
+    let config = PdfRenderConfig::new()
+        .set_target_width(width)
+        .set_maximum_height(width * 2)
+        .render_form_data(true);
+    let mut out = Vec::new();
+    for &n in pages {
+        let page = doc
+            .pages()
+            .get((n - 1) as i32)
+            .map_err(|e| anyhow!("pagina {n} non disponibile: {e}"))?;
+        let img = page
+            .render_with_config(&config)
+            .and_then(|b| b.as_image())
+            .map_err(|e| anyhow!("impossibile disegnare la pagina {n}: {e}"))?;
+        let mut buf = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(img.to_rgb8())
+            .write_to(&mut buf, image::ImageFormat::Jpeg)
+            .context("codifica JPEG")?;
+        out.push(buf.into_inner());
+    }
+    Ok(out)
+}

@@ -23,6 +23,7 @@ pub fn init_app(data_dir: String) -> Result<()> {
     if workspace::list()?.is_empty() {
         workspace::create("La mia knowledge base")?;
     }
+    crate::compile::start_worker();
     Ok(())
 }
 

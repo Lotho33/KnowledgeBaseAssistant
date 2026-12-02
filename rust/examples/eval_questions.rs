@@ -44,7 +44,7 @@ fn main() -> anyhow::Result<()> {
             &clients,
             &models,
             &p.system,
-            &[Turn { role: "user".into(), text: q.clone() }],
+            &[Turn::user(q.clone())],
             |s| eprintln!("    {s}"),
             |d| {
                 text.push_str(d);

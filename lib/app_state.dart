@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -5,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'src/rust/api/app.dart' as app_api;
 import 'src/rust/api/chat.dart' as chat_api;
+import 'src/rust/api/compile.dart' as compile_api;
 import 'src/rust/api/documents.dart' as doc_api;
 import 'src/rust/api/settings.dart' as settings_api;
 
@@ -22,6 +24,54 @@ class AppState extends ChangeNotifier {
 
   /// Import in corso: nome del file e posizione nella coda.
   String? importing;
+
+  /// Stato della compilazione in background (aggiornato ogni 2 secondi).
+  compile_api.CompileStatus? compile;
+  Timer? _poll;
+  int _ticks = 0;
+  String _compileKey = '';
+
+  /// Interroga lo stato della compilazione e, ogni tanto, allinea la
+  /// knowledge base alla cartella dei documenti originali.
+  void _startPolling() {
+    _poll ??= Timer.periodic(const Duration(seconds: 2), (_) => _tick());
+  }
+
+  Future<void> _tick() async {
+    _ticks++;
+    try {
+      final c = await compile_api.compileStatus();
+      final key =
+          '${c.active}|${c.paused}|${c.waitingUntil}|${c.documentId}|'
+          '${c.done}|${c.total}|${c.message}';
+      if (key != _compileKey) {
+        _compileKey = key;
+        compile = c;
+        // Avanzamento o documento completato: aggiorna l'elenco.
+        await refreshDocuments();
+      }
+      if (_ticks % 10 == 0) await syncOriginals();
+    } catch (_) {
+      // Stato non disponibile per un attimo: si riprova al giro successivo.
+    }
+  }
+
+  /// Allinea la knowledge base alla cartella «Documenti originali».
+  Future<doc_api.SyncReport?> syncOriginals() async {
+    final ws = workspaceId;
+    if (ws == null) return null;
+    final r = await doc_api.syncOriginals(workspace: ws);
+    if (r.added.isNotEmpty || r.updated.isNotEmpty || r.removed.isNotEmpty) {
+      await refreshDocuments();
+    }
+    return r;
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
+  }
 
   /// Tema chiaro/scuro/di sistema (preferenza salvata in ui.json).
   ThemeMode themeMode = ThemeMode.dark;
@@ -64,6 +114,8 @@ class AppState extends ChangeNotifier {
       workspaceId = workspaces.first.id;
     }
     await Future.wait([refreshDocuments(), refreshSettings()]);
+    await syncOriginals();
+    _startPolling();
   }
 
   Future<void> refreshSettings() async {
@@ -85,6 +137,7 @@ class AppState extends ChangeNotifier {
     documents = [];
     notifyListeners();
     await refreshDocuments();
+    await syncOriginals();
   }
 
   Future<void> createWorkspace(String name) async {

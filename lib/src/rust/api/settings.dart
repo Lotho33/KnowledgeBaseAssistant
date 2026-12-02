@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `cached`, `chat_candidates`, `client`, `clients`, `list_models_with`, `model_candidates`, `openrouter_client`
+// These functions are ignored because they are not marked as `pub`: `cached`, `chat_candidates`, `client`, `clients`, `compile_candidates`, `list_models_with`, `model_candidates`, `openrouter_client`
 
 Future<AppSettings> getSettings() =>
     RustLib.instance.api.crateApiSettingsGetSettings();
@@ -21,6 +21,9 @@ Future<void> deleteApiKey() =>
 
 Future<List<ModelOption>> listModels() =>
     RustLib.instance.api.crateApiSettingsListModels();
+
+Future<void> setCompileProvider({required String provider}) =>
+    RustLib.instance.api.crateApiSettingsSetCompileProvider(provider: provider);
 
 /// Modello che verrà usato per primo (quello scelto, o quello automatico).
 Future<String> effectiveModel() =>
@@ -67,6 +70,9 @@ class AppSettings {
   final bool hasApiKey;
   final bool hasOpenrouterKey;
 
+  /// "gemini" | "openrouter" | "openrouter_only"
+  final String compileProvider;
+
   /// None = scelta automatica.
   final String? model;
   final PlatformInt64 contextBudget;
@@ -74,6 +80,7 @@ class AppSettings {
   const AppSettings({
     required this.hasApiKey,
     required this.hasOpenrouterKey,
+    required this.compileProvider,
     this.model,
     required this.contextBudget,
   });
@@ -82,6 +89,7 @@ class AppSettings {
   int get hashCode =>
       hasApiKey.hashCode ^
       hasOpenrouterKey.hashCode ^
+      compileProvider.hashCode ^
       model.hashCode ^
       contextBudget.hashCode;
 
@@ -92,6 +100,7 @@ class AppSettings {
           runtimeType == other.runtimeType &&
           hasApiKey == other.hasApiKey &&
           hasOpenrouterKey == other.hasOpenrouterKey &&
+          compileProvider == other.compileProvider &&
           model == other.model &&
           contextBudget == other.contextBudget;
 }

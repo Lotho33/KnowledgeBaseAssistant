@@ -28,6 +28,8 @@ pub struct ModelOption {
 pub struct AppSettings {
     pub has_api_key: bool,
     pub has_openrouter_key: bool,
+    /// "gemini" | "openrouter" | "openrouter_only"
+    pub compile_provider: String,
     /// None = scelta automatica.
     pub model: Option<String>,
     pub context_budget: i64,
@@ -121,6 +123,7 @@ pub fn get_settings() -> Result<AppSettings> {
     Ok(AppSettings {
         has_api_key: crate::secrets::get(PROVIDER)?.is_some(),
         has_openrouter_key: crate::secrets::get(OPENROUTER)?.is_some(),
+        compile_provider: s.compile_provider.clone().unwrap_or_else(|| "gemini".into()),
         model: s.model,
         context_budget: s.context_budget.unwrap_or(workspace::DEFAULT_CONTEXT_BUDGET),
     })
@@ -130,6 +133,7 @@ pub fn get_settings() -> Result<AppSettings> {
 pub fn set_api_key(key: String) -> Result<Vec<ModelOption>> {
     let models = list_models_with(&Gemini::new(key.trim())?)?;
     crate::secrets::set(PROVIDER, &key)?;
+    crate::compile::kick();
     Ok(models)
 }
 
@@ -152,6 +156,49 @@ pub fn list_models() -> Result<Vec<ModelOption>> {
     list_models_with(&client()?)
 }
 
+/// Modelli per la compilazione, secondo il fornitore scelto. `vision`: la
+/// richiesta contiene immagini (pagine dei PDF).
+pub(crate) fn compile_candidates(c: &Clients, vision: bool) -> Result<Vec<String>> {
+    let pref = workspace::load_settings()?.compile_provider.unwrap_or_else(|| "gemini".into());
+    let gemini: Vec<String> = match &c.gemini {
+        Some(g) if pref != "openrouter_only" => model_candidates(g).unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    let openrouter: Vec<String> = match &c.openrouter {
+        Some(o) => {
+            let models = cached(OPENROUTER, || o.list_models())?;
+            let ids = if vision {
+                openai::free_vision_candidates(&models)
+            } else {
+                openai::free_candidates(&models, MIN_FALLBACK_CONTEXT)
+            };
+            ids.into_iter().map(|m| format!("{OPENROUTER_PREFIX}{m}")).collect()
+        }
+        None => Vec::new(),
+    };
+    let out: Vec<String> = if pref == "gemini" {
+        gemini.into_iter().chain(openrouter).collect()
+    } else {
+        openrouter.into_iter().chain(gemini).collect()
+    };
+    if out.is_empty() {
+        return Err(anyhow!(if pref == "openrouter_only" {
+            "nessun modello OpenRouter adatto: configura la chiave OpenRouter o scegli Gemini"
+        } else {
+            "nessun modello disponibile per la compilazione"
+        }));
+    }
+    Ok(out)
+}
+
+pub fn set_compile_provider(provider: String) -> Result<()> {
+    let mut s = workspace::load_settings()?;
+    s.compile_provider = Some(provider);
+    workspace::save_settings(&s)?;
+    crate::compile::kick();
+    Ok(())
+}
+
 /// Modello che verrà usato per primo (quello scelto, o quello automatico).
 pub fn effective_model() -> Result<String> {
     Ok(crate::llm::display_name(&chat_candidates(&clients()?)?[0]))
@@ -166,6 +213,7 @@ pub fn fallback_chain() -> Result<Vec<String>> {
 pub fn set_openrouter_key(key: String) -> Result<OpenRouterStatus> {
     let q = OpenAiCompat::openrouter(key.trim())?.free_quota()?;
     crate::secrets::set(OPENROUTER, &key)?;
+    crate::compile::kick();
     Ok(OpenRouterStatus { used: q.used, limit: q.limit, remaining: q.remaining })
 }
 

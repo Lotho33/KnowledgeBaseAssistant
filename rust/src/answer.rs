@@ -20,7 +20,7 @@ Regole:
 scadenze, contatti, uffici o riferimenti: ogni affermazione deve trovarsi nel testo.
    Se l'operazione chiesta non è descritta esattamente così, NON fermarti al «non \
 trovo»: cerca nei documenti la procedura più vicina che ottiene lo stesso risultato \
-(es. chi chiede di «annullare» qualcosa spesso intende chiuderlo, svincolarlo, \
+(es. chi chiede di «annullare» qualcosa spesso intende chiuderlo, archiviarlo, \
 stornarlo o farlo rientrare), dillo in una frase («I documenti non parlano di …; la \
 procedura più vicina è …») e poi rispondi su quella con la struttura del punto 3. \
 Solo se nei documenti non c'è nulla di pertinente rispondi \"Non trovo questa \
@@ -67,6 +67,9 @@ pub fn knowledge_map(store: &Store) -> Result<String> {
             if d.kind == "pdf" { "pagine" } else { "parti" },
             if d.pinned { "" } else { ", non incluso integralmente" }
         ));
+        for line in d.summary.lines().filter(|l| !l.trim().is_empty()) {
+            out.push_str(&format!("    {}\n", line.trim()));
+        }
         let headings: Vec<String> = md
             .lines()
             .filter_map(|l| {

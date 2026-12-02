@@ -5,7 +5,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
+
+/// Cartella (visibile all'utente) con i documenti di partenza.
+pub const ORIGINALS_DIR: &str = "Documenti originali";
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS document (
@@ -61,6 +64,17 @@ CREATE TABLE IF NOT EXISTS message (
     meta       TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
 );
+-- Compilazione: un blocco di pagine (o un'intera parte) riscritto dall'AI.
+CREATE TABLE IF NOT EXISTS compiled_block (
+    document_id INTEGER NOT NULL REFERENCES document(id) ON DELETE CASCADE,
+    first_page  INTEGER NOT NULL,
+    last_page   INTEGER NOT NULL,
+    markdown    TEXT NOT NULL,
+    verified    INTEGER NOT NULL,
+    note        TEXT NOT NULL DEFAULT '',
+    model       TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (document_id, first_page)
+);
 CREATE TABLE IF NOT EXISTS setting (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -94,6 +108,13 @@ pub struct DocRow {
     pub conversion: String,
     pub warnings: String,
     pub created_at: String,
+    /// "pending" | "running" | "done" | "review" | "error" | "manual"
+    pub compile_status: String,
+    pub compile_done: i64,
+    pub compile_total: i64,
+    pub compile_note: String,
+    pub summary: String,
+    pub original_path: String,
 }
 
 pub struct NewDocument<'a> {
@@ -140,7 +161,43 @@ fn migrate(conn: &Connection) -> Result<()> {
     if !cols.iter().any(|c| c == "feedback") {
         conn.execute_batch("ALTER TABLE message ADD COLUMN feedback INTEGER NOT NULL DEFAULT 0;")?;
     }
+    let dcols: Vec<String> = conn
+        .prepare("SELECT name FROM pragma_table_info('document')")?
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    for (name, ddl) in [
+        ("source_markdown", "ALTER TABLE document ADD COLUMN source_markdown TEXT NOT NULL DEFAULT '';"),
+        ("compile_status", "ALTER TABLE document ADD COLUMN compile_status TEXT NOT NULL DEFAULT 'pending';"),
+        ("compile_done", "ALTER TABLE document ADD COLUMN compile_done INTEGER NOT NULL DEFAULT 0;"),
+        ("compile_total", "ALTER TABLE document ADD COLUMN compile_total INTEGER NOT NULL DEFAULT 0;"),
+        ("compile_note", "ALTER TABLE document ADD COLUMN compile_note TEXT NOT NULL DEFAULT '';"),
+        ("summary", "ALTER TABLE document ADD COLUMN summary TEXT NOT NULL DEFAULT '';"),
+    ] {
+        if !dcols.iter().any(|c| c == name) {
+            conn.execute_batch(ddl)?;
+        }
+    }
+    // Documenti precedenti: il testo estratto diventa la sorgente; quelli
+    // corretti a mano restano come sono.
+    conn.execute_batch(
+        "UPDATE document SET source_markdown = markdown WHERE source_markdown = '';
+         UPDATE document SET compile_status = 'manual' WHERE conversion = 'manual' AND compile_status = 'pending';",
+    )?;
     Ok(())
+}
+
+/// Nome libero (non ancora usato) nella cartella `dir`: «nome (2).pdf», …
+pub fn unique_name(dir: &Path, filename: &str) -> String {
+    if !dir.join(filename).exists() {
+        return filename.to_string();
+    }
+    let p = Path::new(filename);
+    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or(filename);
+    let ext = p.extension().and_then(|s| s.to_str()).map(|e| format!(".{e}")).unwrap_or_default();
+    (2..)
+        .map(|i| format!("{stem} ({i}){ext}"))
+        .find(|n| !dir.join(n).exists())
+        .unwrap()
 }
 
 pub fn now() -> String {
@@ -149,20 +206,51 @@ pub fn now() -> String {
 
 impl Store {
     pub fn open(dir: &Path) -> Result<Self> {
-        std::fs::create_dir_all(dir.join("originals"))
+        std::fs::create_dir_all(dir.join(ORIGINALS_DIR))
             .with_context(|| format!("impossibile creare {}", dir.display()))?;
         let conn = Connection::open(dir.join("kb.sqlite"))?;
+        // La compilazione scrive in background mentre l'interfaccia legge.
+        conn.busy_timeout(std::time::Duration::from_secs(10))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(crate::memory::SCHEMA)?;
         migrate(&conn)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-        Ok(Self { conn, dir: dir.to_path_buf() })
+        let store = Self { conn, dir: dir.to_path_buf() };
+        store.migrate_originals()?;
+        Ok(store)
     }
 
+    /// Cartella dei documenti di partenza (l'utente può aprirla e modificarla).
     pub fn originals_dir(&self) -> PathBuf {
-        self.dir.join("originals")
+        self.dir.join(ORIGINALS_DIR)
+    }
+
+    /// Prima versione: originali in `originals/<sha>.<ext>`. Li sposta nella
+    /// cartella visibile con il loro nome di file.
+    fn migrate_originals(&self) -> Result<()> {
+        let old: Vec<(i64, String, String)> = self
+            .conn
+            .prepare("SELECT id, original_path, filename FROM document WHERE original_path LIKE 'originals/%'")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<Result<_, _>>()?;
+        for (id, rel, filename) in old {
+            let src = self.dir.join(&rel);
+            let name = unique_name(&self.originals_dir(), &filename);
+            if src.exists() {
+                std::fs::rename(&src, self.originals_dir().join(&name))?;
+            }
+            self.conn.execute(
+                "UPDATE document SET original_path = ?2 WHERE id = ?1",
+                params![id, format!("{ORIGINALS_DIR}/{name}")],
+            )?;
+        }
+        let legacy = self.dir.join("originals");
+        if legacy.is_dir() && std::fs::read_dir(&legacy)?.next().is_none() {
+            let _ = std::fs::remove_dir(legacy);
+        }
+        Ok(())
     }
 
     // ---- impostazioni --------------------------------------------------
@@ -197,8 +285,9 @@ impl Store {
         let ts = now();
         tx.execute(
             "INSERT INTO document(title, filename, kind, sha256, original_path, markdown,
-                page_count, token_estimate, conversion, warnings, pipeline_version, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)",
+                page_count, token_estimate, conversion, warnings, pipeline_version, created_at, updated_at,
+                source_markdown)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12, ?6)",
             params![
                 d.title,
                 d.filename,
@@ -244,7 +333,8 @@ impl Store {
     pub fn list_documents(&self) -> Result<Vec<DocRow>> {
         let mut st = self.conn.prepare(
             "SELECT id, title, filename, kind, page_count, token_estimate, pinned, conversion,
-                    warnings, created_at
+                    warnings, created_at, compile_status, compile_done, compile_total,
+                    compile_note, summary, original_path
              FROM document ORDER BY id",
         )?;
         let rows = st.query_map([], |r| {
@@ -259,8 +349,110 @@ impl Store {
                 conversion: r.get(7)?,
                 warnings: r.get(8)?,
                 created_at: r.get(9)?,
+                compile_status: r.get(10)?,
+                compile_done: r.get(11)?,
+                compile_total: r.get(12)?,
+                compile_note: r.get(13)?,
+                summary: r.get(14)?,
+                original_path: r.get(15)?,
             })
         })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    // ---- compilazione ----------------------------------------------------
+
+    pub fn source_markdown(&self, id: i64) -> Result<String> {
+        Ok(self
+            .conn
+            .query_row("SELECT source_markdown FROM document WHERE id = ?1", [id], |r| r.get(0))?)
+    }
+
+    /// Prossimo documento da compilare (il più vecchio in attesa).
+    pub fn next_to_compile(&self) -> Result<Option<i64>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id FROM document WHERE compile_status IN ('pending', 'running')
+                 ORDER BY compile_status = 'running' DESC, id LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn set_compile_state(&self, id: i64, status: &str, done: i64, total: i64, note: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE document SET compile_status = ?2, compile_done = ?3, compile_total = ?4,
+                compile_note = ?5 WHERE id = ?1",
+            params![id, status, done, total, note],
+        )?;
+        Ok(())
+    }
+
+    /// Rimette in coda un documento (cancella i blocchi già compilati).
+    pub fn reset_compilation(&self, id: i64) -> Result<()> {
+        self.conn.execute("DELETE FROM compiled_block WHERE document_id = ?1", [id])?;
+        self.set_compile_state(id, "pending", 0, 0, "")
+    }
+
+    pub fn compiled_blocks(&self, id: i64) -> Result<Vec<(i64, i64, String, bool, String, String)>> {
+        let mut st = self.conn.prepare(
+            "SELECT first_page, last_page, markdown, verified, note, model FROM compiled_block
+             WHERE document_id = ?1 ORDER BY first_page",
+        )?;
+        let rows = st.query_map([id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, i64>(3)? != 0, r.get(4)?, r.get(5)?))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_compiled_block(
+        &self,
+        id: i64,
+        first: i64,
+        last: i64,
+        markdown: &str,
+        verified: bool,
+        note: &str,
+        model: &str,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO compiled_block(document_id, first_page, last_page, markdown, verified, note, model)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![id, first, last, markdown, verified as i64, note, model],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_summary(&self, id: i64, summary: &str) -> Result<()> {
+        self.conn.execute("UPDATE document SET summary = ?2 WHERE id = ?1", params![id, summary])?;
+        Ok(())
+    }
+
+    /// Sostituisce il testo estratto (file cambiato) e rimette in coda la compilazione.
+    pub fn replace_source(
+        &mut self,
+        id: i64,
+        sha: &str,
+        markdown: &str,
+        page_count: i64,
+        warnings: &str,
+        sections: &[NewSection],
+    ) -> Result<()> {
+        self.replace_markdown(id, markdown, crate::ingest::estimate_tokens(markdown), "local", warnings, sections)?;
+        self.conn.execute(
+            "UPDATE document SET source_markdown = ?2, sha256 = ?3, page_count = ?4, summary = '' WHERE id = ?1",
+            params![id, markdown, sha, page_count],
+        )?;
+        self.reset_compilation(id)
+    }
+
+    /// (id, percorso relativo, sha) di tutti i documenti.
+    pub fn document_files(&self) -> Result<Vec<(i64, String, String)>> {
+        let mut st = self.conn.prepare("SELECT id, original_path, sha256 FROM document")?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
@@ -287,6 +479,21 @@ impl Store {
     pub fn rename_document(&self, id: i64, title: &str) -> Result<()> {
         self.conn
             .execute("UPDATE document SET title = ?2 WHERE id = ?1", params![id, title])?;
+        Ok(())
+    }
+
+    pub fn set_original_path(&self, id: i64, path: &str) -> Result<()> {
+        let filename = Path::new(path).file_name().and_then(|s| s.to_str()).unwrap_or(path);
+        self.conn.execute(
+            "UPDATE document SET original_path = ?2, filename = ?3 WHERE id = ?1",
+            params![id, path, filename],
+        )?;
+        Ok(())
+    }
+
+    /// Toglie un documento dalla knowledge base senza toccare il file.
+    pub fn forget_document(&self, id: i64) -> Result<()> {
+        self.conn.execute("DELETE FROM document WHERE id = ?1", [id])?;
         Ok(())
     }
 

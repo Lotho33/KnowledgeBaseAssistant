@@ -174,10 +174,7 @@ fn ask_inner(ws: &str, chat_id: i64, question: &str, force_fresh: bool, sink: &S
         msgs[start..]
             .iter()
             .filter(|m| !m.content.is_empty())
-            .map(|m| Turn {
-                role: if m.role == "user" { "user".into() } else { "model".into() },
-                text: m.content.clone(),
-            })
+            .map(|m| if m.role == "user" { Turn::user(m.content.clone()) } else { Turn::model(m.content.clone()) })
             .collect()
     };
     store.add_message(chat_id, "user", question, "")?;
@@ -229,7 +226,7 @@ fn ask_inner(ws: &str, chat_id: i64, question: &str, force_fresh: bool, sink: &S
     ));
 
     let mut turns = history;
-    turns.push(Turn { role: "user".into(), text: question.to_string() });
+    turns.push(Turn::user(question));
     let mut answer_text = String::new();
     let (model, usage) = crate::llm::generate_with_fallback(
         &clients,

@@ -7,13 +7,14 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `get`, `is_spreadsheet`, `title_from_filename`
+// These functions are ignored because they are not marked as `pub`: `file_sha`, `get`, `ignored`, `ingest_file`, `is_spreadsheet`, `title_from_filename`, `walk`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `from`
 
 List<String> supportedExtensions() =>
     RustLib.instance.api.crateApiDocumentsSupportedExtensions();
 
-/// Importa un file: copia l'originale, lo converte e lo indicizza.
+/// Importa un file: lo copia nella cartella «Documenti originali», ne estrae
+/// il testo e lo mette in coda per la compilazione.
 Future<DocumentInfo> importDocument({
   required String workspace,
   required String path,
@@ -21,6 +22,15 @@ Future<DocumentInfo> importDocument({
   workspace: workspace,
   path: path,
 );
+
+/// Cartella dei documenti di partenza, da aprire con il file manager.
+Future<String> originalsFolder({required String workspace}) =>
+    RustLib.instance.api.crateApiDocumentsOriginalsFolder(workspace: workspace);
+
+/// Allinea la knowledge base alla cartella «Documenti originali»: aggiunge i
+/// file nuovi, ricompila quelli modificati, toglie quelli eliminati.
+Future<SyncReport> syncOriginals({required String workspace}) =>
+    RustLib.instance.api.crateApiDocumentsSyncOriginals(workspace: workspace);
 
 Future<List<DocumentInfo>> listDocuments({required String workspace}) =>
     RustLib.instance.api.crateApiDocumentsListDocuments(workspace: workspace);
@@ -81,16 +91,6 @@ Future<DocumentInfo> updateDocumentMarkdown({
   markdown: markdown,
 );
 
-/// Riconverte un PDF facendolo leggere al modello (utile per documenti con
-/// immagini, scansioni o estrazione locale difettosa).
-Future<DocumentInfo> convertDocumentWithAi({
-  required String workspace,
-  required PlatformInt64 id,
-}) => RustLib.instance.api.crateApiDocumentsConvertDocumentWithAi(
-  workspace: workspace,
-  id: id,
-);
-
 Future<String> knowledgeMap({required String workspace}) =>
     RustLib.instance.api.crateApiDocumentsKnowledgeMap(workspace: workspace);
 
@@ -108,6 +108,17 @@ class DocumentInfo {
   final List<String> warnings;
   final String createdAt;
 
+  /// "pending" | "running" | "done" | "review" | "error" | "manual"
+  final String compileStatus;
+  final PlatformInt64 compileDone;
+  final PlatformInt64 compileTotal;
+
+  /// Note della compilazione (blocchi da verificare, errori).
+  final String compileNote;
+
+  /// Scheda del documento (di cosa tratta, quando consultarlo, collegamenti).
+  final String summary;
+
   const DocumentInfo({
     required this.id,
     required this.title,
@@ -119,6 +130,11 @@ class DocumentInfo {
     required this.conversion,
     required this.warnings,
     required this.createdAt,
+    required this.compileStatus,
+    required this.compileDone,
+    required this.compileTotal,
+    required this.compileNote,
+    required this.summary,
   });
 
   @override
@@ -132,7 +148,12 @@ class DocumentInfo {
       pinned.hashCode ^
       conversion.hashCode ^
       warnings.hashCode ^
-      createdAt.hashCode;
+      createdAt.hashCode ^
+      compileStatus.hashCode ^
+      compileDone.hashCode ^
+      compileTotal.hashCode ^
+      compileNote.hashCode ^
+      summary.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -148,5 +169,38 @@ class DocumentInfo {
           pinned == other.pinned &&
           conversion == other.conversion &&
           warnings == other.warnings &&
-          createdAt == other.createdAt;
+          createdAt == other.createdAt &&
+          compileStatus == other.compileStatus &&
+          compileDone == other.compileDone &&
+          compileTotal == other.compileTotal &&
+          compileNote == other.compileNote &&
+          summary == other.summary;
+}
+
+class SyncReport {
+  final List<String> added;
+  final List<String> updated;
+  final List<String> removed;
+  final List<String> errors;
+
+  const SyncReport({
+    required this.added,
+    required this.updated,
+    required this.removed,
+    required this.errors,
+  });
+
+  @override
+  int get hashCode =>
+      added.hashCode ^ updated.hashCode ^ removed.hashCode ^ errors.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SyncReport &&
+          runtimeType == other.runtimeType &&
+          added == other.added &&
+          updated == other.updated &&
+          removed == other.removed &&
+          errors == other.errors;
 }
