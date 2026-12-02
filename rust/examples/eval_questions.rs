@@ -1,0 +1,56 @@
+//! Valutazione locale: pone le domande di prova a una knowledge base con la
+//! stessa logica dell'app e scrive domande, risposte e consumi in Markdown.
+//!
+//!     cargo run --example eval_questions -- <cartella_dati> <workspace> <file_chiave> <file_domande> <output.md> [modello]
+//!
+//! La chiave viene letta da file e non viene mai stampata.
+
+use std::fmt::Write as _;
+use std::time::{Duration, Instant};
+
+use kba_core::{answer, llm::{self, gemini::{self, Gemini}, Turn}, workspace};
+
+fn main() -> anyhow::Result<()> {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    let [data, ws, key_file, questions, out] = &a[..5] else { panic!("argomenti mancanti") };
+    workspace::set_data_dir(std::path::Path::new(data))?;
+    let store = workspace::open_store(ws)?;
+    let g = Gemini::new(std::fs::read_to_string(key_file)?.trim())?;
+    let mut models = gemini::candidates(&g.list_models()?);
+    if let Some(m) = a.get(5) {
+        models.insert(0, m.clone());
+    }
+    let model = models[0].clone();
+    let instructions = store.get_setting("instructions")?;
+    let mut report = format!("# Valutazione — {model}\n\n");
+    let qs: Vec<String> = std::fs::read_to_string(questions)?
+        .lines().filter(|l| !l.trim().is_empty()).map(str::to_string).collect();
+    for (i, q) in qs.iter().enumerate() {
+        let p = answer::prepare(&store, instructions.as_deref(), q, workspace::DEFAULT_CONTEXT_BUDGET)?;
+        let t0 = Instant::now();
+        let mut text = String::new();
+        let res = llm::generate_with_fallback(
+            &g,
+            &models,
+            &p.system,
+            &[Turn { role: "user".into(), text: q.clone() }],
+            |s| eprintln!("    {s}"),
+            |d| {
+                text.push_str(d);
+                Ok(())
+            },
+        );
+        let secs = t0.elapsed().as_secs_f32();
+        let meta = match &res {
+            Ok((m, u)) => format!("{} · {secs:.1}s · in {} (cache {}) · out {}", m.trim_start_matches("models/"), u.prompt_tokens, u.cached_tokens, u.output_tokens),
+            Err(e) => format!("ERRORE: {e:#}"),
+        };
+        println!("[{}/{}] {q} → {meta}", i + 1, qs.len());
+        let _ = write!(report, "## {}. {q}\n\n_{meta} · contesto {}_\n\n{text}\n\n---\n\n", i + 1, p.mode);
+        std::fs::write(out, &report)?;
+        if i + 1 < qs.len() {
+            std::thread::sleep(Duration::from_secs(5));
+        }
+    }
+    Ok(())
+}

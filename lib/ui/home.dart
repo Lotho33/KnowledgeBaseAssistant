@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../app_state.dart';
+import 'api_key_wizard.dart';
 import 'chat_page.dart';
 import 'documents_page.dart';
 import 'knowledge_map_page.dart';
@@ -22,11 +23,13 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     // Al primo avvio guida l'utente: prima la chiave, poi i documenti.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       final s = context.read<AppState>();
       if (s.settings?.hasApiKey == false) {
-        setState(() => _index = 3);
-      } else if (s.documents.isEmpty) {
+        final saved = await showApiKeyWizard(context);
+        if (!saved && mounted) setState(() => _index = 3);
+      }
+      if (mounted && s.documents.isEmpty && (s.settings?.hasApiKey ?? false)) {
         setState(() => _index = 1);
       }
     });

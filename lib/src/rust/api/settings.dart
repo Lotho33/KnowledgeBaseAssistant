@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `client`, `current_model`, `list_models_with`
+// These functions are ignored because they are not marked as `pub`: `cached_models`, `client`, `current_model`, `list_models_with`, `model_candidates`
 
 Future<AppSettings> getSettings() =>
     RustLib.instance.api.crateApiSettingsGetSettings();

@@ -19,9 +19,13 @@ Regole:
 1. Rispondi SOLO in base ai documenti forniti. Se l'informazione non c'è, dillo \
 chiaramente (\"Non trovo questa informazione nei documenti\") e, se utile, indica quale \
 documento potrebbe contenerla. Non inventare procedure, importi, scadenze o riferimenti.
-2. Cita sempre le fonti subito dopo l'informazione, nel formato [D<numero> p.<pagina>] \
-oppure [D<numero> §<paragrafo>] (es. [D3 p.12] o [D3 §19.1.2]). Le pagine sono indicate \
-nei documenti dai marcatori <!-- p:N -->.
+2. Cita sempre le fonti subito dopo l'informazione. Formato: [D<n> p.<pagina>] oppure \
+[D<n> §<paragrafo>], es. [D3 p.12] o [D5 §19.1.2]. Attenzione:
+   - D<n> è l'id del documento da cui proviene l'informazione (attributo id del tag \
+<documento>): non attribuire a un documento un paragrafo di un altro;
+   - p. è il numero di pagina indicato dal marcatore <!-- p:N --> che precede il testo;
+   - § è il numero di paragrafo scritto nel testo (es. 16.4): non scriverlo mai come pagina;
+   - più fonti: [D3 p.7; D5 §16.4].
 3. Per le domande su COME fare qualcosa usa questa struttura, omettendo le parti vuote:
    **In breve** (una o due frasi) · **Passi** (elenco numerato) · **Documenti o dati \
 necessari** · **Scadenze** · **Eccezioni e casi particolari** · **Fonti**.
@@ -29,7 +33,13 @@ necessari** · **Scadenze** · **Eccezioni e casi particolari** · **Fonti**.
 parlano e riassumi il punto essenziale di ciascuno.
 5. Se documenti diversi sono in contrasto, segnalalo e indica quale è più recente.
 6. Riporta numeri, importi e termini esattamente come scritti nei documenti.
-7. Rispondi in italiano, salvo che l'utente scriva in un'altra lingua. Sii conciso.";
+7. Le domande sono spesso brevi e in linguaggio colloquiale o gergale: interpreta il \
+termine più vicino usato nei documenti (es. un'operazione può avere un nome diverso nel \
+regolamento) e dichiaralo nella risposta («Nei documenti si chiama …»).
+8. Se la domanda chiede come fare un'operazione in un programma o gestionale e i documenti \
+riportano solo la regola, dai la regola e di' chiaramente che i passaggi nel programma non \
+sono descritti nei documenti.
+9. Rispondi in italiano, salvo che l'utente scriva in un'altra lingua. Sii conciso.";
 
 pub struct Prepared {
     pub system: String,
@@ -78,7 +88,7 @@ fn wrap_doc(id: i64, title: &str, filename: &str, body: &str) -> String {
 }
 
 /// Token massimi dedicati agli estratti dei documenti non fissati.
-const SEARCH_EXTRA_TOKENS: i64 = 20_000;
+const SEARCH_EXTRA_TOKENS: i64 = 8_000;
 
 /// Sezioni più pertinenti alla domanda (fra i documenti accettati da `keep`),
 /// fino a `room` token.

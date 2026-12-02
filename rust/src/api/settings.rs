@@ -26,12 +26,39 @@ pub(crate) fn client() -> Result<Gemini> {
     Gemini::new(&key)
 }
 
-pub(crate) fn current_model(g: &Gemini) -> Result<String> {
-    if let Some(m) = workspace::load_settings()?.model {
-        return Ok(m);
+/// Elenco modelli della chiave, tenuto in memoria per 10 minuti.
+fn cached_models(g: &Gemini) -> Result<Vec<crate::llm::ModelInfo>> {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static CACHE: Mutex<Option<(Instant, Vec<crate::llm::ModelInfo>)>> = Mutex::new(None);
+    let mut c = CACHE.lock().unwrap();
+    if let Some((t, m)) = c.as_ref() {
+        if t.elapsed() < Duration::from_secs(600) {
+            return Ok(m.clone());
+        }
     }
-    gemini::pick_default(&g.list_models()?)
-        .ok_or_else(|| anyhow!("nessun modello Gemini adatto disponibile per questa chiave"))
+    let m = g.list_models()?;
+    *c = Some((Instant::now(), m.clone()));
+    Ok(m)
+}
+
+/// Modelli da provare in ordine: quello scelto dall'utente (se c'è), poi i
+/// candidati automatici come riserva.
+pub(crate) fn model_candidates(g: &Gemini) -> Result<Vec<String>> {
+    let mut out: Vec<String> = workspace::load_settings()?.model.into_iter().collect();
+    for m in gemini::candidates(&cached_models(g)?) {
+        if !out.contains(&m) {
+            out.push(m);
+        }
+    }
+    if out.is_empty() {
+        return Err(anyhow!("nessun modello Gemini adatto disponibile per questa chiave"));
+    }
+    Ok(out)
+}
+
+pub(crate) fn current_model(g: &Gemini) -> Result<String> {
+    Ok(model_candidates(g)?.remove(0))
 }
 
 pub fn get_settings() -> Result<AppSettings> {

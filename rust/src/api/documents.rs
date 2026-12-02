@@ -176,8 +176,27 @@ pub fn convert_document_with_ai(workspace: String, id: i64) -> Result<DocumentIn
     let (rel, _) = store.document_original(id)?;
     let pdf = std::fs::read(store.dir.join(rel))?;
     let gemini = super::settings::client()?;
-    let model = super::settings::current_model(&gemini)?;
-    let md = gemini.pdf_to_markdown(&model, &pdf, AI_CONVERSION_PROMPT)?;
+    let mut result = None;
+    for model in super::settings::model_candidates(&gemini)? {
+        match gemini.pdf_to_markdown(&model, &pdf, AI_CONVERSION_PROMPT) {
+            Ok(md) => {
+                result = Some(Ok(md));
+                break;
+            }
+            Err(e) => {
+                let retry_other = matches!(
+                    e.downcast_ref::<crate::llm::gemini::ProviderError>(),
+                    Some(crate::llm::gemini::ProviderError::DailyQuota { .. })
+                        | Some(crate::llm::gemini::ProviderError::Unavailable { .. })
+                );
+                result = Some(Err(e));
+                if !retry_other {
+                    break;
+                }
+            }
+        }
+    }
+    let md = result.expect("almeno un modello")?;
     let sections = ingest::sections_of(&doc.title, &md);
     store.replace_markdown(id, &md, estimate_tokens(&md), "ai", "", &sections)?;
     get(&store, id)

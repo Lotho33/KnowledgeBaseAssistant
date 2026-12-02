@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../app_state.dart';
 import '../src/rust/api/settings.dart' as settings_api;
+import 'api_key_wizard.dart';
 import 'widgets.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -131,11 +132,22 @@ class _SettingsPageState extends State<SettingsPage> {
               ],
             ),
             const SizedBox(height: 8),
-            TextButton.icon(
-              onPressed: () =>
-                  launchUrl(Uri.parse('https://aistudio.google.com/apikey')),
-              icon: const Icon(Icons.open_in_new, size: 16),
-              label: const Text('Crea una chiave su Google AI Studio'),
+            Wrap(
+              spacing: 8,
+              children: [
+                FilledButton.tonalIcon(
+                  onPressed: () async {
+                    if (await showApiKeyWizard(context)) await _loadModels();
+                  },
+                  icon: const Icon(Icons.school_outlined, size: 18),
+                  label: const Text('Guida passo passo per ottenere la chiave'),
+                ),
+                TextButton.icon(
+                  onPressed: () => launchUrl(Uri.parse(aiStudioKeysUrl)),
+                  icon: const Icon(Icons.open_in_new, size: 16),
+                  label: const Text('Apri Google AI Studio'),
+                ),
+              ],
             ),
             const SizedBox(height: 8),
             Card(

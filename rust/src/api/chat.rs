@@ -116,22 +116,34 @@ fn ask_inner(ws: &str, chat_id: i64, question: &str, sink: &StreamSink<AnswerEve
     let prepared = answer::prepare(&store, instructions.as_deref(), question, budget)?;
 
     let gemini = super::settings::client()?;
-    let model = super::settings::current_model(&gemini)?;
-    let _ = sink.add(AnswerEvent::new("status", format!(
-        "Interrogo {} (contesto {}: ~{} token)…",
-        model.trim_start_matches("models/"),
-        prepared.mode,
-        prepared.context_tokens
-    )));
+    let models = super::settings::model_candidates(&gemini)?;
+    let _ = sink.add(AnswerEvent::new(
+        "status",
+        format!(
+            "Interrogo {} (contesto {}: ~{} token)…",
+            models[0].trim_start_matches("models/"),
+            prepared.mode,
+            prepared.context_tokens
+        ),
+    ));
 
     let mut turns = history;
     turns.push(Turn { role: "user".into(), text: question.to_string() });
     let mut answer_text = String::new();
-    let usage = gemini.stream(&model, &prepared.system, &turns, |delta| {
-        answer_text.push_str(delta);
-        sink.add(AnswerEvent::new("delta", delta))
-            .map_err(|_| anyhow::anyhow!("risposta annullata"))
-    })?;
+    let (model, usage) = crate::llm::generate_with_fallback(
+        &gemini,
+        &models,
+        &prepared.system,
+        &turns,
+        |status| {
+            let _ = sink.add(AnswerEvent::new("status", status));
+        },
+        |delta| {
+            answer_text.push_str(delta);
+            sink.add(AnswerEvent::new("delta", delta))
+                .map_err(|_| anyhow::anyhow!("risposta annullata"))
+        },
+    )?;
 
     let meta = format!(
         "{} · contesto {} · {} token in ingresso ({} in cache) · {} in uscita",

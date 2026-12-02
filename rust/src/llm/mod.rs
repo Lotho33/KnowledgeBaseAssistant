@@ -20,3 +20,92 @@ pub struct ModelInfo {
     pub display_name: String,
     pub input_token_limit: i64,
 }
+
+use anyhow::Result;
+
+use gemini::{Gemini, ProviderError};
+
+/// Modelli da saltare fino a un certo istante (quota giornaliera esaurita,
+/// modello sovraccarico o ritirato), per non sprecare tentativi a ogni domanda.
+static SKIP: std::sync::Mutex<Vec<(String, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
+
+fn skip_for(model: &str, secs: u64) {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+    let mut s = SKIP.lock().unwrap();
+    s.retain(|(m, _)| m != model);
+    s.push((model.to_string(), until));
+}
+
+/// Candidati non temporaneamente esclusi (se lo sono tutti, li riprova tutti).
+fn usable(models: &[String]) -> Vec<String> {
+    let now = std::time::Instant::now();
+    let mut s = SKIP.lock().unwrap();
+    s.retain(|(_, until)| *until > now);
+    let ok: Vec<String> = models.iter().filter(|m| !s.iter().any(|(x, _)| x == *m)).cloned().collect();
+    if ok.is_empty() { models.to_vec() } else { ok }
+}
+
+/// Genera una risposta provando i modelli in ordine: sul limite al minuto
+/// aspetta e riprova; su quota giornaliera o modello non disponibile passa al
+/// candidato successivo. `on_status` riceve messaggi per l'utente.
+/// Restituisce il modello che ha risposto e i consumi.
+pub fn generate_with_fallback(
+    g: &Gemini,
+    models: &[String],
+    system: &str,
+    turns: &[Turn],
+    mut on_status: impl FnMut(&str),
+    mut on_delta: impl FnMut(&str) -> Result<()>,
+) -> Result<(String, Usage)> {
+    const MAX_WAIT_SECS: u64 = 90;
+    let mut last_err: Option<anyhow::Error> = None;
+    let models = usable(models);
+    for (i, model) in models.iter().enumerate() {
+        let name = model.trim_start_matches("models/");
+        if i > 0 {
+            on_status(&format!("Provo con il modello {name}…"));
+        }
+        let mut attempts = 0;
+        loop {
+            let mut produced = false;
+            let res = g.stream(model, system, turns, |d| {
+                produced = true;
+                on_delta(d)
+            });
+            match res {
+                Ok(u) => return Ok((model.clone(), u)),
+                Err(e) if produced => return Err(e),
+                Err(e) => match e.downcast_ref::<ProviderError>() {
+                    Some(ProviderError::RateLimited { retry_secs }) if attempts < 3 && *retry_secs <= MAX_WAIT_SECS => {
+                        attempts += 1;
+                        let wait = retry_secs + 2;
+                        for left in (1..=wait).rev() {
+                            if left % 5 == 0 || left == wait || left <= 3 {
+                                on_status(&format!(
+                                    "Limite di utilizzo al minuto raggiunto: riprovo tra {left} s…"
+                                ));
+                            }
+                            std::thread::sleep(std::time::Duration::from_secs(1));
+                        }
+                    }
+                    Some(ProviderError::DailyQuota { .. }) => {
+                        skip_for(model, 6 * 3600);
+                        last_err = Some(e);
+                        break;
+                    }
+                    Some(ProviderError::Unavailable { .. }) => {
+                        skip_for(model, 10 * 60);
+                        last_err = Some(e);
+                        break;
+                    }
+                    Some(ProviderError::RateLimited { .. }) => {
+                        last_err = Some(e);
+                        break;
+                    }
+                    _ => return Err(e),
+                },
+            }
+        }
+    }
+    Err(last_err.unwrap_or_else(|| anyhow::anyhow!("nessun modello disponibile")))
+}

@@ -187,32 +187,86 @@ fn strip_code_fence(s: &str) -> String {
     t.to_string() + "\n"
 }
 
-/// Converte gli errori HTTP in messaggi comprensibili per l'utente.
+/// Errore del provider, classificato per decidere se aspettare, cambiare
+/// modello o arrendersi.
+#[derive(Debug)]
+pub enum ProviderError {
+    /// Limite al minuto (token o richieste): basta aspettare `retry_secs`.
+    RateLimited { retry_secs: u64 },
+    /// Quota giornaliera del modello esaurita: conviene cambiare modello.
+    DailyQuota { detail: String },
+    /// Modello sovraccarico, ritirato o non disponibile per questa chiave.
+    Unavailable { detail: String },
+    /// Chiave mancante, non valida o rifiutata.
+    BadKey { detail: String },
+    Other { detail: String },
+}
+
+impl std::fmt::Display for ProviderError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::RateLimited { retry_secs } => write!(
+                f,
+                "limite di utilizzo al minuto raggiunto: riprova tra circa {retry_secs} secondi"
+            ),
+            Self::DailyQuota { .. } => write!(
+                f,
+                "quota giornaliera gratuita esaurita per questo modello: riprova domani, \
+                 scegli un altro modello nelle Impostazioni o attiva il piano a pagamento"
+            ),
+            Self::Unavailable { detail } => write!(f, "modello non disponibile al momento ({detail})"),
+            Self::BadKey { detail } => write!(f, "chiave API non valida o rifiutata ({detail})"),
+            Self::Other { detail } => write!(f, "errore del provider: {detail}"),
+        }
+    }
+}
+
+impl std::error::Error for ProviderError {}
+
+/// "13s" / "13.5s" → 14.
+fn parse_delay(s: &str) -> Option<u64> {
+    s.trim().trim_end_matches('s').parse::<f64>().ok().map(|f| f.ceil() as u64)
+}
+
+pub fn classify(status: u16, body: &str) -> ProviderError {
+    let v: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    let detail = v["error"]["message"].as_str().unwrap_or(body).trim().to_string();
+    let first_line = detail.lines().next().unwrap_or("").to_string();
+    match status {
+        400 if detail.contains("API key") => ProviderError::BadKey { detail: first_line },
+        401 | 403 => ProviderError::BadKey { detail: first_line },
+        404 => ProviderError::Unavailable { detail: first_line },
+        429 => {
+            let daily = detail.contains("per day") || detail.contains("PerDay") || body.contains("PerDay");
+            if daily {
+                return ProviderError::DailyQuota { detail };
+            }
+            let retry = v["error"]["details"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|d| d["retryDelay"].as_str())
+                .find_map(parse_delay)
+                .unwrap_or(30);
+            ProviderError::RateLimited { retry_secs: retry.clamp(1, 3600) }
+        }
+        500..=599 => ProviderError::Unavailable { detail: first_line },
+        _ => ProviderError::Other { detail: format!("{status}: {first_line}") },
+    }
+}
+
 fn check(resp: reqwest::blocking::Response) -> Result<Value> {
     let status = resp.status();
     let text = resp.text().unwrap_or_default();
     if status.is_success() {
         return serde_json::from_str(&text).map_err(|e| anyhow!("risposta non valida dal provider: {e}"));
     }
-    let detail = serde_json::from_str::<Value>(&text)
-        .ok()
-        .and_then(|v| v["error"]["message"].as_str().map(str::to_string))
-        .unwrap_or(text);
-    let msg = match status.as_u16() {
-        400 if detail.contains("API key") => "chiave API non valida".to_string(),
-        401 | 403 => format!("chiave API rifiutata ({detail})"),
-        404 => format!("modello non disponibile ({detail})"),
-        429 => "quota del provider esaurita (troppe richieste o token): riprova tra poco \
-                oppure riduci i documenti nel contesto"
-            .to_string(),
-        500..=599 => format!("errore temporaneo del provider ({status}): riprova"),
-        _ => format!("errore del provider ({status}): {detail}"),
-    };
-    Err(anyhow!(msg))
+    Err(classify(status.as_u16(), &text).into())
 }
 
-/// Sceglie un modello predefinito: la famiglia "flash" stabile più recente.
-pub fn pick_default(models: &[ModelInfo]) -> Option<String> {
+/// Modelli da provare in ordine: i "flash" più recenti e poi i "flash-lite"
+/// (quote gratuite separate e più ampie) come riserva.
+pub fn candidates(models: &[ModelInfo]) -> Vec<String> {
     let version = |id: &str| -> f64 {
         id.trim_start_matches("models/gemini-")
             .split('-')
@@ -220,17 +274,33 @@ pub fn pick_default(models: &[ModelInfo]) -> Option<String> {
             .and_then(|v| v.parse().ok())
             .unwrap_or(0.0)
     };
-    let excluded = ["lite", "image", "tts", "live", "audio", "embedding", "vision", "exp", "learnlm", "robotics", "computer", "native"];
-    models
+    let excluded = [
+        "image", "tts", "live", "audio", "embedding", "vision", "exp", "learnlm", "robotics",
+        "computer", "native", "omni", "transcribe", "customtools",
+    ];
+    let usable: Vec<&ModelInfo> = models
         .iter()
         .filter(|m| m.id.starts_with("models/gemini-") && m.id.contains("flash"))
         .filter(|m| !excluded.iter().any(|x| m.id.contains(x)))
-        .max_by(|a, b| {
-            let ka = (!a.id.contains("preview"), version(&a.id), !a.id.contains("latest"));
-            let kb = (!b.id.contains("preview"), version(&b.id), !b.id.contains("latest"));
-            ka.partial_cmp(&kb).unwrap_or(std::cmp::Ordering::Equal)
-        })
-        .map(|m| m.id.clone())
+        .filter(|m| m.input_token_limit == 0 || m.input_token_limit >= 128_000)
+        .collect();
+    let ranked = |lite: bool| -> Vec<String> {
+        let mut v: Vec<&&ModelInfo> = usable.iter().filter(|m| m.id.contains("lite") == lite).collect();
+        v.sort_by(|a, b| {
+            let ka = (!a.id.contains("preview"), !a.id.contains("latest"), version(&a.id));
+            let kb = (!b.id.contains("preview"), !b.id.contains("latest"), version(&b.id));
+            kb.partial_cmp(&ka).unwrap_or(std::cmp::Ordering::Equal)
+        });
+        v.into_iter().take(3).map(|m| m.id.clone()).collect()
+    };
+    let mut out = ranked(false);
+    out.extend(ranked(true));
+    out
+}
+
+/// Modello predefinito: il primo dei candidati.
+pub fn pick_default(models: &[ModelInfo]) -> Option<String> {
+    candidates(models).into_iter().next()
 }
 
 #[cfg(test)]
@@ -251,7 +321,19 @@ mod tests {
             m("models/gemini-2.5-pro"),
         ];
         assert_eq!(pick_default(&ms).as_deref(), Some("models/gemini-2.5-flash"));
+        let c = candidates(&ms);
+        assert_eq!(c.last().map(String::as_str), Some("models/gemini-2.5-flash-lite"), "{c:?}");
         assert_eq!(pick_default(&[m("models/gemini-3.0-flash-preview")]).as_deref(), Some("models/gemini-3.0-flash-preview"));
+    }
+
+    #[test]
+    fn classify_errors() {
+        let per_minute = r#"{"error":{"code":429,"message":"You exceeded your current quota","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"12.4s"}]}}"#;
+        assert!(matches!(classify(429, per_minute), ProviderError::RateLimited { retry_secs: 13 }));
+        let daily = r#"{"error":{"code":429,"message":"Quota exceeded ... Generate content requests per day limit exceeded on Free Tier.","status":"RESOURCE_EXHAUSTED"}}"#;
+        assert!(matches!(classify(429, daily), ProviderError::DailyQuota { .. }));
+        assert!(matches!(classify(503, "{}"), ProviderError::Unavailable { .. }));
+        assert!(matches!(classify(400, r#"{"error":{"message":"API key not valid"}}"#), ProviderError::BadKey { .. }));
     }
 
     #[test]
