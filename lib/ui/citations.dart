@@ -31,7 +31,9 @@ String linkCitations(String markdown) {
 Citation? parseCitationLink(String? href) {
   if (href == null || !href.startsWith('kba://doc/')) return null;
   final uri = Uri.parse(href);
-  final id = int.tryParse(uri.pathSegments.isNotEmpty ? uri.pathSegments.last : uri.host);
+  final id = int.tryParse(
+    uri.pathSegments.isNotEmpty ? uri.pathSegments.last : uri.host,
+  );
   if (id == null) return null;
   return Citation(id, int.tryParse(uri.queryParameters['p'] ?? ''));
 }

@@ -7,6 +7,7 @@ import 'chat_page.dart';
 import 'documents_page.dart';
 import 'knowledge_map_page.dart';
 import 'settings_page.dart';
+import '../theme.dart';
 import 'widgets.dart';
 
 class HomePage extends StatefulWidget {
@@ -45,47 +46,56 @@ class _HomePageState extends State<HomePage> {
       KnowledgeMapPage(key: ValueKey('map-$ws')),
       SettingsPage(key: ValueKey('settings-$ws')),
     ];
+    final c = Theme.of(context).colorScheme;
     return Scaffold(
       body: Row(
         children: [
-          NavigationRail(
-            selectedIndex: _index,
-            onDestinationSelected: (i) => setState(() => _index = i),
-            labelType: NavigationRailLabelType.all,
-            leading: const Padding(
-              padding: EdgeInsets.symmetric(vertical: 12),
-              child: _Logo(),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: c.surfaceContainerLow,
+              border: Border(right: BorderSide(color: c.outlineVariant)),
             ),
-            destinations: const [
-              NavigationRailDestination(
-                icon: Icon(Icons.chat_bubble_outline),
-                selectedIcon: Icon(Icons.chat_bubble),
-                label: Text('Chat'),
+            child: NavigationRail(
+              selectedIndex: _index,
+              onDestinationSelected: (i) => setState(() => _index = i),
+              labelType: NavigationRailLabelType.all,
+              minWidth: 84,
+              groupAlignment: -0.85,
+              leading: const Padding(
+                padding: EdgeInsets.only(top: 14, bottom: 18),
+                child: _Logo(),
               ),
-              NavigationRailDestination(
-                icon: Icon(Icons.folder_outlined),
-                selectedIcon: Icon(Icons.folder),
-                label: Text('Documenti'),
-              ),
-              NavigationRailDestination(
-                icon: Icon(Icons.account_tree_outlined),
-                selectedIcon: Icon(Icons.account_tree),
-                label: Text('Mappa'),
-              ),
-              NavigationRailDestination(
-                icon: Icon(Icons.settings_outlined),
-                selectedIcon: Icon(Icons.settings),
-                label: Text('Impostazioni'),
-              ),
-            ],
+              destinations: const [
+                NavigationRailDestination(
+                  icon: Icon(Icons.chat_bubble_outline_rounded),
+                  selectedIcon: Icon(Icons.chat_bubble_rounded),
+                  label: Text('Chat'),
+                ),
+                NavigationRailDestination(
+                  icon: Icon(Icons.folder_outlined),
+                  selectedIcon: Icon(Icons.folder_rounded),
+                  label: Text('Documenti'),
+                ),
+                NavigationRailDestination(
+                  icon: Icon(Icons.account_tree_outlined),
+                  selectedIcon: Icon(Icons.account_tree_rounded),
+                  label: Text('Mappa'),
+                ),
+                NavigationRailDestination(
+                  icon: Icon(Icons.tune_rounded),
+                  selectedIcon: Icon(Icons.tune_rounded),
+                  label: Text('Impostazioni'),
+                ),
+              ],
+            ),
           ),
-          const VerticalDivider(width: 1),
           Expanded(
             child: Column(
               children: [
                 const _TopBar(),
-                const Divider(height: 1),
-                Expanded(child: IndexedStack(index: _index, children: pages)),
+                Expanded(
+                  child: IndexedStack(index: _index, children: pages),
+                ),
               ],
             ),
           ),
@@ -106,22 +116,26 @@ class _Logo extends StatelessWidget {
       height: 44,
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: c.primaryContainer,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Text(
-        'KBA',
-        style: TextStyle(
-          fontWeight: FontWeight.w800,
-          color: c.onPrimaryContainer,
-          fontSize: 13,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [c.primary, Color.lerp(c.primary, c.tertiary, 0.7)!],
         ),
+        borderRadius: BorderRadius.circular(14),
+        boxShadow: [
+          BoxShadow(
+            color: c.primary.withValues(alpha: 0.35),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
       ),
+      child: Icon(Icons.auto_awesome_rounded, color: c.onPrimary, size: 22),
     );
   }
 }
 
-/// Barra superiore: workspace corrente e stato del contesto.
+/// Barra superiore: knowledge base corrente, stato del contesto, tema.
 class _TopBar extends StatelessWidget {
   const _TopBar();
 
@@ -129,34 +143,19 @@ class _TopBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     final ctx = state.context;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+    final theme = Theme.of(context);
+    final c = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    return Container(
+      height: 60,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      decoration: BoxDecoration(
+        color: c.surface,
+        border: Border(bottom: BorderSide(color: c.outlineVariant)),
+      ),
       child: Row(
         children: [
-          const Icon(Icons.inventory_2_outlined, size: 20),
-          const SizedBox(width: 8),
-          DropdownButton<String>(
-            value: state.workspaceId,
-            underline: const SizedBox(),
-            items: [
-              for (final w in state.workspaces)
-                DropdownMenuItem(
-                  value: w.id,
-                  child: Text('${w.name}  (${w.documentCount} doc.)'),
-                ),
-            ],
-            onChanged: (id) => id == null ? null : state.selectWorkspace(id),
-          ),
-          PopupMenuButton<String>(
-            tooltip: 'Gestisci knowledge base',
-            icon: const Icon(Icons.more_vert),
-            onSelected: (v) => _onMenu(context, state, v),
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'new', child: Text('Nuova knowledge base…')),
-              PopupMenuItem(value: 'rename', child: Text('Rinomina…')),
-              PopupMenuItem(value: 'delete', child: Text('Elimina…')),
-            ],
-          ),
+          const _WorkspaceSelector(),
           const Spacer(),
           if (ctx != null)
             Tooltip(
@@ -165,20 +164,208 @@ class _TopBar extends StatelessWidget {
                         'modello a ogni domanda.'
                   : 'I documenti fissati superano il limite impostato: il '
                         'modello riceverà solo gli estratti più pertinenti.',
-              child: Chip(
-                avatar: Icon(
-                  ctx.fullContext ? Icons.check_circle : Icons.manage_search,
-                  size: 18,
-                ),
-                label: Text(
-                  'Contesto ~${formatTokens(ctx.pinnedTokens.toInt())} / '
-                  '${formatTokens(ctx.budget.toInt())} token · '
-                  '${ctx.fullContext ? 'completo' : 'ricerca'}',
-                ),
+              child: _Pill(
+                icon: ctx.fullContext
+                    ? Icons.check_circle_rounded
+                    : Icons.manage_search_rounded,
+                iconColor: ctx.fullContext ? Colors.green.shade400 : c.tertiary,
+                text:
+                    '~${formatTokens(ctx.pinnedTokens.toInt())} / '
+                    '${formatTokens(ctx.budget.toInt())} token · '
+                    '${ctx.fullContext ? 'contesto completo' : 'ricerca'}',
               ),
             ),
+          const SizedBox(width: 8),
+          IconButton(
+            tooltip: dark ? 'Tema chiaro' : 'Tema scuro',
+            icon: Icon(
+              dark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+            ),
+            onPressed: () =>
+                state.setThemeMode(dark ? ThemeMode.light : ThemeMode.dark),
+          ),
         ],
       ),
+    );
+  }
+}
+
+class _Pill extends StatelessWidget {
+  const _Pill({required this.icon, required this.text, this.iconColor});
+
+  final IconData icon;
+  final String text;
+  final Color? iconColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      decoration: BoxDecoration(
+        color: c.surfaceContainer,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: c.outlineVariant),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 16, color: iconColor ?? c.onSurfaceVariant),
+          const SizedBox(width: 6),
+          Text(
+            text,
+            style: Theme.of(context).textTheme.labelMedium
+                ?.copyWith(color: c.onSurfaceVariant),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Selettore della knowledge base: elenco con numero di documenti e azioni
+/// di gestione nello stesso menu.
+class _WorkspaceSelector extends StatelessWidget {
+  const _WorkspaceSelector();
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.watch<AppState>();
+    final theme = Theme.of(context);
+    final c = theme.colorScheme;
+    final current = state.workspace;
+    Widget count(int n, {bool selected = false}) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: selected ? c.primary : c.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        '$n doc.',
+        style: theme.textTheme.labelSmall?.copyWith(
+          color: selected ? c.onPrimary : c.onSurfaceVariant,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+    return MenuAnchor(
+      alignmentOffset: const Offset(0, 6),
+      builder: (context, controller, _) => InkWell(
+        borderRadius: BorderRadius.circular(kRadius),
+        onTap: () => controller.isOpen ? controller.close() : controller.open(),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(10, 7, 8, 7),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(kRadius),
+            border: Border.all(color: c.outlineVariant),
+            color: controller.isOpen ? c.surfaceContainerHigh : null,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 28,
+                height: 28,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: c.primaryContainer,
+                  borderRadius: BorderRadius.circular(kRadiusS),
+                ),
+                child: Icon(
+                  Icons.inventory_2_rounded,
+                  size: 16,
+                  color: c.onPrimaryContainer,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Knowledge base',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: c.onSurfaceVariant,
+                    ),
+                  ),
+                  Text(
+                    current?.name ?? '—',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(width: 10),
+              if (current != null) count(current.documentCount.toInt()),
+              const SizedBox(width: 4),
+              Icon(
+                controller.isOpen
+                    ? Icons.expand_less_rounded
+                    : Icons.expand_more_rounded,
+                color: c.onSurfaceVariant,
+              ),
+            ],
+          ),
+        ),
+      ),
+      menuChildren: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+          child: Text(
+            'LE TUE KNOWLEDGE BASE',
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: c.onSurfaceVariant,
+              letterSpacing: 0.8,
+            ),
+          ),
+        ),
+        for (final w in state.workspaces)
+          MenuItemButton(
+            leadingIcon: Icon(
+              w.id == state.workspaceId
+                  ? Icons.check_circle_rounded
+                  : Icons.circle_outlined,
+              size: 18,
+              color: w.id == state.workspaceId ? c.primary : c.outline,
+            ),
+            trailingIcon: count(
+              w.documentCount.toInt(),
+              selected: w.id == state.workspaceId,
+            ),
+            onPressed: () => state.selectWorkspace(w.id),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 200, maxWidth: 320),
+              child: Text(
+                w.name,
+                overflow: TextOverflow.ellipsis,
+                style: w.id == state.workspaceId
+                    ? const TextStyle(fontWeight: FontWeight.w600)
+                    : null,
+              ),
+            ),
+          ),
+        const Divider(height: 12),
+        MenuItemButton(
+          leadingIcon: const Icon(Icons.add_rounded, size: 18),
+          onPressed: () => _onMenu(context, state, 'new'),
+          child: const Text('Nuova knowledge base…'),
+        ),
+        MenuItemButton(
+          leadingIcon: const Icon(Icons.edit_outlined, size: 18),
+          onPressed: () => _onMenu(context, state, 'rename'),
+          child: const Text('Rinomina…'),
+        ),
+        MenuItemButton(
+          leadingIcon: Icon(
+            Icons.delete_outline_rounded,
+            size: 18,
+            color: c.error,
+          ),
+          onPressed: () => _onMenu(context, state, 'delete'),
+          child: Text('Elimina…', style: TextStyle(color: c.error)),
+        ),
+      ],
     );
   }
 

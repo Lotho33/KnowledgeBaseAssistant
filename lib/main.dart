@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'app_state.dart';
 import 'src/rust/api/app.dart' as api;
 import 'src/rust/frb_generated.dart';
+import 'theme.dart';
 import 'ui/home.dart';
 
 Future<void> main() async {
@@ -22,9 +23,7 @@ Future<void> main() async {
 
   final state = AppState(dataDir: dataDir);
   await state.load();
-  runApp(
-    ChangeNotifierProvider.value(value: state, child: const KbaApp()),
-  );
+  runApp(ChangeNotifierProvider.value(value: state, child: const KbaApp()));
 }
 
 class KbaApp extends StatelessWidget {
@@ -32,20 +31,18 @@ class KbaApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    ThemeData theme(Brightness b) => ThemeData(
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: const Color(0xFF1F5FAD),
-        brightness: b,
-      ),
-      useMaterial3: true,
-      visualDensity: VisualDensity.standard,
-    );
+    final mode = context.select<AppState, ThemeMode>((s) => s.themeMode);
     return MaterialApp(
       title: 'KnowledgeBaseAssistant',
       debugShowCheckedModeBanner: false,
-      theme: theme(Brightness.light),
-      darkTheme: theme(Brightness.dark),
+      theme: _light,
+      darkTheme: _dark,
+      themeMode: mode,
+      themeAnimationDuration: const Duration(milliseconds: 180),
       home: const HomePage(),
     );
   }
 }
+
+final _light = buildTheme(Brightness.light);
+final _dark = buildTheme(Brightness.dark);

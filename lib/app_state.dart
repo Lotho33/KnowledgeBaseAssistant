@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'src/rust/api/app.dart' as app_api;
@@ -20,6 +23,29 @@ class AppState extends ChangeNotifier {
   /// Import in corso: nome del file e posizione nella coda.
   String? importing;
 
+  /// Tema chiaro/scuro/di sistema (preferenza salvata in ui.json).
+  ThemeMode themeMode = ThemeMode.dark;
+
+  File get _uiFile => File('$dataDir${Platform.pathSeparator}ui.json');
+
+  void _loadUiPrefs() {
+    try {
+      final j = jsonDecode(_uiFile.readAsStringSync()) as Map<String, dynamic>;
+      themeMode = ThemeMode.values.firstWhere(
+        (m) => m.name == j['theme'],
+        orElse: () => ThemeMode.dark,
+      );
+    } catch (_) {
+      // Primo avvio o file illeggibile: restano i valori predefiniti.
+    }
+  }
+
+  Future<void> setThemeMode(ThemeMode mode) async {
+    themeMode = mode;
+    notifyListeners();
+    await _uiFile.writeAsString(jsonEncode({'theme': mode.name}));
+  }
+
   /// Almeno un provider LLM configurato (Gemini o OpenRouter).
   bool get hasProvider =>
       (settings?.hasApiKey ?? false) || (settings?.hasOpenrouterKey ?? false);
@@ -32,9 +58,9 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> load() async {
+    _loadUiPrefs();
     workspaces = await app_api.listWorkspaces();
-    if (workspaces.isNotEmpty &&
-        !workspaces.any((w) => w.id == workspaceId)) {
+    if (workspaces.isNotEmpty && !workspaces.any((w) => w.id == workspaceId)) {
       workspaceId = workspaces.first.id;
     }
     await Future.wait([refreshDocuments(), refreshSettings()]);

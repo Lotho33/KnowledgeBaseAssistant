@@ -70,7 +70,8 @@ pub fn normalize(q: &str) -> String {
 /// Radice di una parola italiana (stemming leggero sui suffissi più comuni).
 pub fn stem(w: &str) -> String {
     const SUFFIXES: &[&str] = &[
-        "azione", "azioni", "amente", "mente", "ando", "endo", "iamo", "isce", "iscono", "ono",
+        "azione", "azioni", "amente", "mente", "ando", "endo", "iscono", "iamo", "isce", "isco",
+        "isci", "ono", "ano",
         "ire", "ere", "are", "ato", "ata", "ati", "ate", "uto", "uta", "ito", "ita", "o", "a", "i", "e",
     ];
     for s in SUFFIXES {
@@ -256,6 +257,9 @@ mod tests {
     fn stems_italian_variants() {
         assert_eq!(stem("inserisce"), stem("inserire"));
         assert_eq!(stem("sospende"), stem("sospendere"));
+        assert_eq!(stem("inserisco"), stem("inserire"));
+        assert_eq!(stem("inseriscono"), stem("inserisce"));
+        assert_eq!(stem("rimborso"), stem("rimborsano"));
         assert_eq!(stem("spedizione"), stem("spedizioni"));
         assert_ne!(stem("fattura"), stem("fattorino"));
     }

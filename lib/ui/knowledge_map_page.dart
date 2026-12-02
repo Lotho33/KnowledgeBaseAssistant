@@ -27,7 +27,9 @@ class _KnowledgeMapPageState extends State<KnowledgeMapPage> {
     final state = context.watch<AppState>();
     // Ricarica quando cambia l'elenco dei documenti.
     final version = Object.hashAll(
-      state.documents.map((d) => '${d.id}${d.title}${d.pinned}${d.tokenEstimate}'),
+      state.documents.map(
+        (d) => '${d.id}${d.title}${d.pinned}${d.tokenEstimate}',
+      ),
     );
     if (version != _docsVersion) {
       _docsVersion = version;

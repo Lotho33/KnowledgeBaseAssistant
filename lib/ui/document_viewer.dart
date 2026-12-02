@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../app_state.dart';
+import '../theme.dart';
 import '../src/rust/api/documents.dart' as doc_api;
 import 'widgets.dart';
 
@@ -23,9 +24,7 @@ List<DocPage> splitPages(String markdown) {
   final before = markdown.substring(0, matches.first.start).trim();
   if (before.isNotEmpty) pages.add(DocPage(null, before));
   for (var i = 0; i < matches.length; i++) {
-    final end = i + 1 < matches.length
-        ? matches[i + 1].start
-        : markdown.length;
+    final end = i + 1 < matches.length ? matches[i + 1].start : markdown.length;
     pages.add(
       DocPage(
         int.parse(matches[i].group(1)!),
@@ -197,7 +196,6 @@ class _DocumentViewerState extends State<DocumentViewer> {
                     expands: true,
                     style: const TextStyle(fontFamily: 'monospace'),
                     decoration: const InputDecoration(
-                      border: OutlineInputBorder(),
                       helperText:
                           'Markdown usato dal modello. I marcatori <!-- p:N --> '
                           'indicano le pagine: mantienili per le citazioni.',
@@ -216,6 +214,7 @@ class _DocumentViewerState extends State<DocumentViewer> {
                             'documenti.)_'
                       : page!.text,
                   selectable: true,
+                  styleSheet: markdownStyle(Theme.of(context)),
                   padding: const EdgeInsets.all(24),
                 ),
               ),

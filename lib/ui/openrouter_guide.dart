@@ -43,8 +43,11 @@ class _OpenRouterGuideState extends State<OpenRouterGuide> {
   Future<void> _save() async {
     final key = _key.text.trim();
     if (key.isEmpty || key.contains(' ')) {
-      setState(() => _error = 'Incolla la chiave intera (un unico codice, '
-          'di solito inizia con "sk-or-").');
+      setState(
+        () => _error =
+            'Incolla la chiave intera (un unico codice, '
+            'di solito inizia con "sk-or-").',
+      );
       return;
     }
     setState(() {
@@ -77,7 +80,10 @@ class _OpenRouterGuideState extends State<OpenRouterGuide> {
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        CircleAvatar(radius: 11, child: Text('$n', style: const TextStyle(fontSize: 11))),
+        CircleAvatar(
+          radius: 11,
+          child: Text('$n', style: const TextStyle(fontSize: 11)),
+        ),
         const SizedBox(width: 10),
         Expanded(child: child),
       ],
@@ -148,7 +154,6 @@ class _OpenRouterGuideState extends State<OpenRouterGuide> {
                             obscureText: true,
                             decoration: const InputDecoration(
                               labelText: 'Chiave OpenRouter',
-                              border: OutlineInputBorder(),
                             ),
                             onSubmitted: (_) => _save(),
                           ),

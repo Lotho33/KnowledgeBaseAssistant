@@ -15,10 +15,8 @@ Future<bool> showApiKeyWizard(BuildContext context) async {
   final r = await showDialog<bool>(
     context: context,
     barrierDismissible: false,
-    builder: (_) => ChangeNotifierProvider.value(
-      value: state,
-      child: const ApiKeyWizard(),
-    ),
+    builder: (_) =>
+        ChangeNotifierProvider.value(value: state, child: const ApiKeyWizard()),
   );
   return r ?? false;
 }
@@ -138,7 +136,11 @@ class _ApiKeyWizardState extends State<ApiKeyWizard> {
                 ? theme.colorScheme.primary
                 : theme.colorScheme.surfaceContainerHighest,
             child: i < _step
-                ? Icon(Icons.check, size: 16, color: theme.colorScheme.onPrimary)
+                ? Icon(
+                    Icons.check,
+                    size: 16,
+                    color: theme.colorScheme.onPrimary,
+                  )
                 : Text(
                     '${i + 1}',
                     style: TextStyle(
@@ -158,17 +160,18 @@ class _ApiKeyWizardState extends State<ApiKeyWizard> {
     );
   }
 
-  Widget _para(String text) => Padding(
-    padding: const EdgeInsets.only(bottom: 10),
-    child: Text(text),
-  );
+  Widget _para(String text) =>
+      Padding(padding: const EdgeInsets.only(bottom: 10), child: Text(text));
 
   Widget _point(int n, String text) => Padding(
     padding: const EdgeInsets.only(bottom: 10),
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        CircleAvatar(radius: 11, child: Text('$n', style: const TextStyle(fontSize: 11))),
+        CircleAvatar(
+          radius: 11,
+          child: Text('$n', style: const TextStyle(fontSize: 11)),
+        ),
         const SizedBox(width: 10),
         Expanded(child: Text(text)),
       ],
@@ -184,7 +187,10 @@ class _ApiKeyWizardState extends State<ApiKeyWizard> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(warning ? Icons.privacy_tip_outlined : Icons.lightbulb_outline, size: 20),
+          Icon(
+            warning ? Icons.privacy_tip_outlined : Icons.lightbulb_outline,
+            size: 20,
+          ),
           const SizedBox(width: 10),
           Expanded(child: Text(text)),
         ],
@@ -304,10 +310,7 @@ class _ApiKeyWizardState extends State<ApiKeyWizard> {
                     controller: _key,
                     obscureText: true,
                     autofocus: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Chiave API',
-                      border: OutlineInputBorder(),
-                    ),
+                    decoration: const InputDecoration(labelText: 'Chiave API'),
                     onSubmitted: (_) => _verify(),
                   ),
                 ),
@@ -342,7 +345,11 @@ class _ApiKeyWizardState extends State<ApiKeyWizard> {
       default:
         return Column(
           children: [
-            Icon(Icons.check_circle, size: 64, color: theme.colorScheme.primary),
+            Icon(
+              Icons.check_circle,
+              size: 64,
+              color: theme.colorScheme.primary,
+            ),
             const SizedBox(height: 12),
             Text('Tutto pronto!', style: theme.textTheme.headlineSmall),
             const SizedBox(height: 8),
