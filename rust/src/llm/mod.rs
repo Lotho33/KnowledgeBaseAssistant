@@ -167,6 +167,13 @@ pub fn generate_with_fallback(
     generate_with_tools(g, models, system, turns, &[], |_| String::new(), on_status, on_delta)
 }
 
+fn is_network(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| {
+        c.downcast_ref::<reqwest::Error>().is_some_and(|r| r.is_connect() || r.is_timeout() || r.is_request() || r.is_body())
+            || c.downcast_ref::<std::io::Error>().is_some()
+    })
+}
+
 /// Giri massimi di consultazione degli strumenti prima di chiedere la risposta.
 const MAX_TOOL_ROUNDS: usize = 6;
 
@@ -254,6 +261,17 @@ pub fn generate_with_tools(
                         break;
                     }
                     Some(ProviderError::RateLimited { .. }) => {
+                        last_err = Some(e);
+                        break;
+                    }
+                    // Errore di rete (connessione interrotta, timeout): riprova
+                    // una volta, poi passa al modello successivo.
+                    None if is_network(&e) && attempts < 1 => {
+                        attempts += 1;
+                        on_status("Connessione interrotta: riprovo…");
+                        std::thread::sleep(std::time::Duration::from_secs(3));
+                    }
+                    None if is_network(&e) => {
                         last_err = Some(e);
                         break;
                     }

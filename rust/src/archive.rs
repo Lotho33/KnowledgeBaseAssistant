@@ -503,7 +503,8 @@ pub fn tools() -> Vec<crate::llm::Tool> {
             name: "cerca_archivio".into(),
             description: "Cerca a parole chiave nelle righe delle tabelle dell'archivio (es. una provincia, \
                 una località, un codice, una voce di costo). Restituisce le righe trovate con tabella, numero \
-                di riga e tutte le colonne. Usalo per trovare dove sta un dato."
+                di riga e tutte le colonne. Usalo SOLO per valori che stanno nelle tabelle elencate \
+                (tariffe, tempi, codici, elenchi): regole e procedure sono già nel contesto, non qui."
                 .into(),
             parameters: json!({
                 "type": "object",
