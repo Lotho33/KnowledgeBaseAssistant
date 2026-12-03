@@ -15,6 +15,7 @@ pub mod ingest;
 pub mod links;
 pub mod llm;
 pub mod memory;
+pub mod package;
 pub mod secrets;
 pub mod store;
 pub mod workspace;

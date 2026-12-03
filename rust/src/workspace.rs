@@ -119,6 +119,13 @@ fn slug(name: &str) -> String {
 }
 
 pub fn create(name: &str) -> Result<String> {
+    let (id, dir) = reserve(name)?;
+    Store::open(&dir)?;
+    Ok(id)
+}
+
+/// Crea la cartella (vuota) di un nuovo workspace con il suo nome.
+pub fn reserve(name: &str) -> Result<(String, PathBuf)> {
     let name = name.trim();
     if name.is_empty() {
         bail!("il nome del workspace è vuoto");
@@ -132,9 +139,14 @@ pub fn create(name: &str) -> Result<String> {
         n += 1;
     }
     let dir = root.join(&id);
-    Store::open(&dir)?;
+    std::fs::create_dir_all(&dir)?;
     write_meta(&dir, name)?;
-    Ok(id)
+    Ok((id, dir))
+}
+
+/// Nome visualizzato di un workspace.
+pub fn name_of(id: &str) -> Result<String> {
+    Ok(list()?.into_iter().find(|(i, _)| i == id).map(|(_, m)| m.name).unwrap_or_else(|| id.to_string()))
 }
 
 pub fn rename(id: &str, name: &str) -> Result<()> {

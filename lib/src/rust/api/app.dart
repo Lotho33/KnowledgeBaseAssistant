@@ -7,6 +7,8 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `from`
+
 /// Inizializza la cartella dati. Crea un workspace predefinito al primo avvio.
 Future<void> initApp({required String dataDir}) =>
     RustLib.instance.api.crateApiAppInitApp(dataDir: dataDir);
@@ -22,6 +24,49 @@ Future<void> renameWorkspace({required String id, required String name}) =>
 
 Future<void> deleteWorkspace({required String id}) =>
     RustLib.instance.api.crateApiAppDeleteWorkspace(id: id);
+
+/// Nome suggerito per il file esportato (es. «Logistica 2026-12-03.kba»).
+String exportFileName({required String id}) =>
+    RustLib.instance.api.crateApiAppExportFileName(id: id);
+
+/// Esporta una knowledge base (originali, versione compilata, schede,
+/// istruzioni; senza chat) in un file `.kba`.
+Future<PackageInfo> exportWorkspace({
+  required String id,
+  required String path,
+}) => RustLib.instance.api.crateApiAppExportWorkspace(id: id, path: path);
+
+/// Legge le informazioni di un file `.kba` senza importarlo.
+Future<PackageInfo> inspectPackage({required String path}) =>
+    RustLib.instance.api.crateApiAppInspectPackage(path: path);
+
+/// Importa un file `.kba` come nuova knowledge base; restituisce il suo id.
+Future<String> importWorkspace({required String path, required String name}) =>
+    RustLib.instance.api.crateApiAppImportWorkspace(path: path, name: name);
+
+class PackageInfo {
+  final String name;
+  final String exported;
+  final PlatformInt64 documents;
+
+  const PackageInfo({
+    required this.name,
+    required this.exported,
+    required this.documents,
+  });
+
+  @override
+  int get hashCode => name.hashCode ^ exported.hashCode ^ documents.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PackageInfo &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          exported == other.exported &&
+          documents == other.documents;
+}
 
 class WorkspaceInfo {
   final String id;

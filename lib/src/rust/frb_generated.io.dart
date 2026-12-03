@@ -112,6 +112,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OpenRouterStatus? dco_decode_opt_box_autoadd_open_router_status(dynamic raw);
 
   @protected
+  PackageInfo dco_decode_package_info(dynamic raw);
+
+  @protected
   RelatedDocument dco_decode_related_document(dynamic raw);
 
   @protected
@@ -221,6 +224,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OpenRouterStatus? sse_decode_opt_box_autoadd_open_router_status(
     SseDeserializer deserializer,
   );
+
+  @protected
+  PackageInfo sse_decode_package_info(SseDeserializer deserializer);
 
   @protected
   RelatedDocument sse_decode_related_document(SseDeserializer deserializer);
@@ -365,6 +371,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     OpenRouterStatus? self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_package_info(PackageInfo self, SseSerializer serializer);
 
   @protected
   void sse_encode_related_document(

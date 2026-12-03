@@ -1,7 +1,9 @@
+import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../app_state.dart';
+import '../src/rust/api/app.dart' as app_api;
 import 'api_key_wizard.dart';
 import 'chat_page.dart';
 import 'documents_page.dart';
@@ -356,6 +358,18 @@ class _WorkspaceSelector extends StatelessWidget {
           onPressed: () => _onMenu(context, state, 'rename'),
           child: const Text('Rinomina…'),
         ),
+        const Divider(height: 12),
+        MenuItemButton(
+          leadingIcon: const Icon(Icons.ios_share_rounded, size: 18),
+          onPressed: () => _onMenu(context, state, 'export'),
+          child: const Text('Esporta questa knowledge base…'),
+        ),
+        MenuItemButton(
+          leadingIcon: const Icon(Icons.download_rounded, size: 18),
+          onPressed: () => _onMenu(context, state, 'import'),
+          child: const Text('Importa knowledge base…'),
+        ),
+        const Divider(height: 12),
         MenuItemButton(
           leadingIcon: Icon(
             Icons.delete_outline_rounded,
@@ -400,6 +414,72 @@ class _WorkspaceSelector extends StatelessWidget {
           action: 'Elimina',
         );
         if (ok) await state.deleteWorkspace();
+      case 'export':
+        await _export(context, state);
+      case 'import':
+        await _import(context, state);
+    }
+  }
+
+  static const _kbaType = XTypeGroup(
+    label: 'Knowledge base',
+    extensions: ['kba'],
+  );
+
+  Future<void> _export(BuildContext context, AppState state) async {
+    final id = state.workspaceId;
+    if (id == null) return;
+    final loc = await getSaveLocation(
+      suggestedName: app_api.exportFileName(id: id),
+      acceptedTypeGroups: const [_kbaType],
+      confirmButtonText: 'Esporta',
+    );
+    if (loc == null || !context.mounted) return;
+    showMessage(context, 'Esportazione in corso…');
+    try {
+      final info = await app_api.exportWorkspace(id: id, path: loc.path);
+      if (context.mounted) {
+        showMessage(
+          context,
+          'Esportata «${info.name}»: ${info.documents} documenti. '
+          'Le conversazioni non sono incluse.',
+        );
+      }
+    } catch (e) {
+      if (context.mounted) showMessage(context, errorText(e), error: true);
+    }
+  }
+
+  Future<void> _import(BuildContext context, AppState state) async {
+    final file = await openFile(acceptedTypeGroups: const [_kbaType]);
+    if (file == null || !context.mounted) return;
+    final app_api.PackageInfo info;
+    try {
+      info = await app_api.inspectPackage(path: file.path);
+    } catch (e) {
+      if (context.mounted) showMessage(context, errorText(e), error: true);
+      return;
+    }
+    if (!context.mounted) return;
+    final name = await promptText(
+      context,
+      title: 'Importa «${info.name}»',
+      label: 'Nome della nuova knowledge base',
+      initial: info.name,
+      message:
+          '${info.documents} documenti, esportata il ${info.exported}. '
+          'Verrà creata una nuova knowledge base: i documenti già compilati '
+          'restano così, quelli che aggiungerai dopo verranno compilati su '
+          'questo computer.',
+    );
+    if (name == null || !context.mounted) return;
+    try {
+      await state.importWorkspace(file.path, name);
+      if (context.mounted) {
+        showMessage(context, 'Knowledge base «$name» importata');
+      }
+    } catch (e) {
+      if (context.mounted) showMessage(context, errorText(e), error: true);
     }
   }
 }

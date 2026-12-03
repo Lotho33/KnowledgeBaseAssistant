@@ -5,6 +5,7 @@ Future<String?> promptText(
   required String title,
   required String label,
   String initial = '',
+  String? message,
 }) {
   final controller = TextEditingController(text: initial);
   return showDialog<String>(
@@ -13,11 +14,18 @@ Future<String?> promptText(
       title: Text(title),
       content: SizedBox(
         width: 420,
-        child: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: InputDecoration(labelText: label),
-          onSubmitted: (v) => Navigator.pop(ctx, v),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (message != null) ...[Text(message), const SizedBox(height: 16)],
+            TextField(
+              controller: controller,
+              autofocus: true,
+              decoration: InputDecoration(labelText: label),
+              onSubmitted: (v) => Navigator.pop(ctx, v),
+            ),
+          ],
         ),
       ),
       actions: [

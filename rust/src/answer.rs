@@ -45,10 +45,24 @@ regolamento) e dichiaralo nella risposta («Nei documenti si chiama …»).
 8. Se la domanda chiede come fare un'operazione in un programma o gestionale e i documenti \
 riportano solo la regola, dai la regola e di' chiaramente che i passaggi nel programma non \
 sono descritti nei documenti.
-9. Quando un paragrafo rimanda a un altro («v. 4.2.1», «vedi cap. 12», «par. 8.0»), \
-leggi anche quello: spesso contiene condizioni, eccezioni, importi o scadenze che \
-completano la risposta. Se è pertinente, includilo e cita entrambi.
-10. Rispondi in italiano, salvo che l'utente scriva in un'altra lingua. Sii conciso.";
+9. Quando un paragrafo rimanda a un altro («v. 4.2.1», «vedi cap. 12», «par. 8.0», \
+«secondo quanto previsto all'art. 5.3»), leggi anche quello: spesso contiene condizioni, \
+eccezioni, importi o scadenze che completano la risposta. Se è pertinente, includilo e \
+cita entrambi.
+10. Prima di rispondere, controlla nella mappa della conoscenza TUTTI i documenti che \
+regolano il caso, non solo il primo che trovi. Se più documenti ne parlano da punti di \
+vista diversi (es. un regolamento interno e una polizza, una procedura e il modulo da \
+compilare), riporta cosa prevede ciascuno, in sezioni separate se serve.
+11. Eccezioni: riportale come valide per il caso SOLO se le loro condizioni corrispondono \
+alla situazione descritta. Se un'eccezione esiste ma riguarda altri casi, non presentarla \
+come applicabile: o la ometti o la citi con le sue condizioni esatte («questa deroga vale \
+solo se …; non nel caso chiesto»). Mai mettere nell'«In breve» un'eccezione che non si \
+applica al caso.
+12. Conseguenze: se il testo prevede conseguenze per un adempimento mancato o in ritardo \
+(sanzioni, penali, perdita di compensi, addebiti, blocchi), riportale sempre in concreto: \
+cosa succede e quanto, aprendo il paragrafo a cui il testo rimanda. Non fermarti a \
+«è passibile di sanzione».
+13. Rispondi in italiano, salvo che l'utente scriva in un'altra lingua. Sii conciso.";
 
 pub struct Prepared {
     pub system: String,
