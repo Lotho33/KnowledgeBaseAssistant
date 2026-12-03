@@ -8,7 +8,7 @@ use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 
 use super::gemini::ProviderError;
-use super::{ModelInfo, Turn, Usage};
+use super::{ModelInfo, StreamOut, Tool, ToolCall, Turn};
 
 pub const OPENROUTER_BASE: &str = "https://openrouter.ai/api/v1";
 
@@ -74,6 +74,9 @@ impl OpenAiCompat {
                 vision: m["architecture"]["input_modalities"]
                     .as_array()
                     .is_some_and(|a| a.iter().any(|x| x.as_str() == Some("image"))),
+                tools: m["supported_parameters"]
+                    .as_array()
+                    .is_some_and(|a| a.iter().any(|x| x.as_str() == Some("tools"))),
             })
             .collect())
     }
@@ -83,12 +86,30 @@ impl OpenAiCompat {
         model: &str,
         system: &str,
         turns: &[Turn],
+        tools: &[Tool],
+        allow_calls: bool,
         mut on_delta: impl FnMut(&str) -> Result<()>,
-    ) -> Result<Usage> {
+    ) -> Result<StreamOut> {
         let mut messages = vec![json!({ "role": "system", "content": system })];
         for t in turns {
+            if t.role == "tool" {
+                for r in &t.results {
+                    messages.push(json!({ "role": "tool", "tool_call_id": r.id, "content": r.content }));
+                }
+                continue;
+            }
             let role = if t.role == "model" { "assistant" } else { "user" };
-            if t.images.is_empty() {
+            if !t.calls.is_empty() {
+                messages.push(json!({
+                    "role": "assistant",
+                    "content": if t.text.is_empty() { Value::Null } else { json!(t.text) },
+                    "tool_calls": t.calls.iter().map(|c| json!({
+                        "id": c.id,
+                        "type": "function",
+                        "function": { "name": c.name, "arguments": c.args.to_string() },
+                    })).collect::<Vec<_>>(),
+                }));
+            } else if t.images.is_empty() {
                 messages.push(json!({ "role": role, "content": t.text }));
             } else {
                 let mut content: Vec<Value> = t
@@ -103,20 +124,28 @@ impl OpenAiCompat {
                 messages.push(json!({ "role": role, "content": content }));
             }
         }
-        let body = json!({
+        let mut body = json!({
             "model": model,
             "messages": messages,
             "stream": true,
             "temperature": 0.2,
             "usage": { "include": true },
         });
+        if !tools.is_empty() {
+            body["tools"] = json!(tools.iter().map(|t| json!({
+                "type": "function",
+                "function": { "name": t.name, "description": t.description, "parameters": t.parameters },
+            })).collect::<Vec<_>>());
+            body["tool_choice"] = json!(if allow_calls { "auto" } else { "none" });
+        }
         let resp = self.post("/chat/completions").json(&body).send()?;
         if !resp.status().is_success() {
             check(resp)?;
             unreachable!();
         }
-        let mut usage = Usage::default();
-        let mut produced = false;
+        let mut out = StreamOut::default();
+        // Chiamate in costruzione: arrivano a pezzi, indicizzate.
+        let mut calls: Vec<(String, String, String)> = Vec::new();
         for line in BufReader::new(resp).lines() {
             let line = line?;
             let Some(data) = line.strip_prefix("data:").map(str::trim) else { continue };
@@ -131,22 +160,50 @@ impl OpenAiCompat {
                 let code = err["code"].as_u64().unwrap_or(500) as u16;
                 return Err(classify(code, &json!({ "error": err }).to_string()).into());
             }
-            if let Some(t) = v["choices"][0]["delta"]["content"].as_str() {
+            let delta = &v["choices"][0]["delta"];
+            if let Some(t) = delta["content"].as_str() {
                 if !t.is_empty() {
-                    produced = true;
+                    out.text.push_str(t);
                     on_delta(t)?;
                 }
             }
+            for tc in delta["tool_calls"].as_array().into_iter().flatten() {
+                let i = tc["index"].as_u64().unwrap_or(calls.len() as u64) as usize;
+                while calls.len() <= i {
+                    calls.push(Default::default());
+                }
+                let c = &mut calls[i];
+                if let Some(id) = tc["id"].as_str() {
+                    c.0 = id.to_string();
+                }
+                if let Some(n) = tc["function"]["name"].as_str() {
+                    c.1.push_str(n);
+                }
+                if let Some(a) = tc["function"]["arguments"].as_str() {
+                    c.2.push_str(a);
+                }
+            }
             if let Some(u) = v.get("usage").filter(|u| u.is_object()) {
-                usage.prompt_tokens = u["prompt_tokens"].as_i64().unwrap_or(0);
-                usage.cached_tokens = u["prompt_tokens_details"]["cached_tokens"].as_i64().unwrap_or(0);
-                usage.output_tokens = u["completion_tokens"].as_i64().unwrap_or(0);
+                out.usage.prompt_tokens = u["prompt_tokens"].as_i64().unwrap_or(0);
+                out.usage.cached_tokens = u["prompt_tokens_details"]["cached_tokens"].as_i64().unwrap_or(0);
+                out.usage.output_tokens = u["completion_tokens"].as_i64().unwrap_or(0);
             }
         }
-        if !produced {
+        for (k, (id, name, args)) in calls.into_iter().enumerate() {
+            if name.is_empty() {
+                continue;
+            }
+            out.calls.push(ToolCall {
+                id: if id.is_empty() { format!("call_{k}") } else { id },
+                name,
+                args: serde_json::from_str(&args).unwrap_or(json!({})),
+                signature: None,
+            });
+        }
+        if out.text.is_empty() && out.calls.is_empty() {
             bail!("il modello non ha prodotto alcuna risposta");
         }
-        Ok(usage)
+        Ok(out)
     }
 }
 
@@ -223,7 +280,7 @@ mod tests {
     use super::*;
 
     fn m(id: &str, ctx: i64) -> ModelInfo {
-        ModelInfo { id: id.into(), display_name: id.into(), input_token_limit: ctx, vision: false }
+        ModelInfo { id: id.into(), display_name: id.into(), input_token_limit: ctx, vision: false, tools: true }
     }
 
     #[test]

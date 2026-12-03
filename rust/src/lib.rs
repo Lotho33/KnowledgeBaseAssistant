@@ -7,6 +7,7 @@
 //! - `answer`: costruzione del contesto e delle istruzioni per le risposte
 
 pub mod answer;
+pub mod archive;
 pub mod compile;
 pub mod api;
 mod frb_generated;

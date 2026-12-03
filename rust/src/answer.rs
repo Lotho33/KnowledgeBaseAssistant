@@ -51,7 +51,30 @@ pub struct Prepared {
     pub system: String,
     pub mode: &'static str,
     pub context_tokens: i64,
+    /// Strumenti per consultare l'archivio (vuoto se non ci sono tabelle).
+    pub tools: Vec<crate::llm::Tool>,
 }
+
+const ARCHIVE_RULES: &str = "
+
+# Archivio consultabile
+
+Alcuni documenti (listini, tabelle, elenchi) NON sono nel contesto: stanno in un archivio \
+di tabelle che consulti con gli strumenti `cerca_archivio` (ricerca a parole) e \
+`interroga_archivio` (query SQL SELECT). Regole:
+- Per tariffe, importi, tempi, codici o qualsiasi valore che sta in queste tabelle consulta \
+SEMPRE l'archivio: non stimare e non ricordare valori a memoria.
+- Se non sai in quale tabella o colonna sta un dato, prima `cerca_archivio`, poi leggi i \
+valori esatti con `interroga_archivio`. Se mancano dati per scegliere (es. tipo di servizio, \
+quantità, luogo di partenza), dillo e indica i valori per i casi possibili oppure chiedi.
+- Mostra il calcolo passo per passo (valore di partenza, supplementi, somma) e per ogni \
+valore cita la fonte con il numero di riga: [D<n> p.<pagina> riga <r>] (la pagina è quella \
+indicata per la tabella).
+- Le schede dei documenti nella mappa spiegano come si usano le tabelle (es. quale foglio \
+consultare prima): seguile.
+
+Tabelle disponibili:
+";
 
 /// Mappa della conoscenza: per ogni documento titolo, file e indice dei titoli.
 pub fn knowledge_map(store: &Store) -> Result<String> {
@@ -65,7 +88,7 @@ pub fn knowledge_map(store: &Store) -> Result<String> {
             d.filename,
             d.page_count,
             if d.kind == "pdf" { "pagine" } else { "parti" },
-            if d.pinned { "" } else { ", non incluso integralmente" }
+            if d.pinned { "" } else { ", archivio consultabile (non nel contesto)" }
         ));
         for line in d.summary.lines().filter(|l| !l.trim().is_empty()) {
             out.push_str(&format!("    {}\n", line.trim()));
@@ -139,6 +162,35 @@ pub fn prepare(store: &Store, instructions: Option<&str>, question: &str, budget
     }
     system.push_str("\n\n# Mappa della conoscenza\n\n");
     system.push_str(&knowledge_map(store)?);
+
+    // Tabelle dei fogli di calcolo in archivio: si consultano con gli strumenti.
+    if let Err(e) = crate::archive::ensure(store) {
+        eprintln!("archivio non aggiornato: {e:#}");
+    }
+    let docs = store.list_documents()?;
+    let archived: Vec<i64> = docs.iter().filter(|d| !d.pinned).map(|d| d.id).collect();
+    let tables: Vec<_> = crate::archive::tables(&store.dir)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|t| archived.contains(&t.document))
+        .collect();
+    let in_archive: Vec<i64> = tables.iter().map(|t| t.document).collect();
+    let tools = if tables.is_empty() { vec![] } else { crate::archive::tools() };
+    if !tables.is_empty() {
+        system.push_str(ARCHIVE_RULES);
+        system.push_str(&crate::archive::describe_tables(&tables));
+        // Guide ai fogli scritte in compilazione: come si leggono le tabelle.
+        let mut seen = Vec::new();
+        for d in docs.iter().filter(|d| in_archive.contains(&d.id)) {
+            if seen.contains(&d.id) {
+                continue;
+            }
+            seen.push(d.id);
+            if let Some(guide) = store.compiled_blocks(d.id)?.into_iter().find(|b| b.0 == 0).map(|b| b.2) {
+                system.push_str(&format!("\n## Guida alle tabelle di D{} — {}\n\n{}\n", d.id, d.title, guide.trim()));
+            }
+        }
+    }
     system.push_str("\n# Documenti\n\n");
 
     let base_tokens = estimate_tokens(&system);
@@ -152,7 +204,7 @@ pub fn prepare(store: &Store, instructions: Option<&str>, question: &str, budget
         // Documenti non fissati: solo gli estratti pertinenti alla domanda.
         let pinned_ids: Vec<i64> = pinned.iter().map(|d| d.0).collect();
         let room = (budget - estimate_tokens(&system)).min(SEARCH_EXTRA_TOKENS);
-        let extra = excerpts(store, question, room, |id| !pinned_ids.contains(&id))?;
+        let extra = excerpts(store, question, room, |id| !pinned_ids.contains(&id) && !in_archive.contains(&id))?;
         if !extra.is_empty() {
             system.push_str(
                 "# Estratti da documenti consultabili su ricerca\n\n\
@@ -161,7 +213,7 @@ pub fn prepare(store: &Store, instructions: Option<&str>, question: &str, budget
             system.push_str(&extra);
         }
         let context_tokens = estimate_tokens(&system);
-        return Ok(Prepared { system, mode: "completa", context_tokens });
+        return Ok(Prepared { system, mode: "completa", context_tokens, tools });
     }
 
     // Ricerca: sezioni più pertinenti fino al budget.
@@ -170,15 +222,15 @@ pub fn prepare(store: &Store, instructions: Option<&str>, question: &str, budget
          estratti più pertinenti alla domanda. Se mancano informazioni, dillo.)\n\n",
     );
     let room = budget - base_tokens;
-    system.push_str(&excerpts(store, question, room, |_| true)?);
+    system.push_str(&excerpts(store, question, room, |id| !in_archive.contains(&id))?);
     let context_tokens = estimate_tokens(&system);
-    Ok(Prepared { system, mode: "ricerca", context_tokens })
+    Ok(Prepared { system, mode: "ricerca", context_tokens, tools })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::{NewDocument, NewSection};
+    use crate::store::NewDocument;
 
     fn store_with_doc(md: &str) -> (tempfile::TempDir, Store) {
         let dir = tempfile::tempdir().unwrap();

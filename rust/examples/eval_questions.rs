@@ -40,11 +40,19 @@ fn main() -> anyhow::Result<()> {
         let p = answer::prepare(&store, instructions.as_deref(), q, workspace::DEFAULT_CONTEXT_BUDGET)?;
         let t0 = Instant::now();
         let mut text = String::new();
-        let res = llm::generate_with_fallback(
+        let mut calls = Vec::new();
+        let res = llm::generate_with_tools(
             &clients,
             &models,
             &p.system,
             &[Turn::user(q.clone())],
+            &p.tools,
+            |c| {
+                let r = kba_core::archive::run_tool(&store.dir, &c.name, &c.args);
+                eprintln!("    strumento {} {} → {} caratteri", c.name, c.args, r.len());
+                calls.push(format!("`{}` {}", c.name, c.args));
+                r
+            },
             |s| eprintln!("    {s}"),
             |d| {
                 text.push_str(d);
@@ -57,7 +65,14 @@ fn main() -> anyhow::Result<()> {
             Err(e) => format!("ERRORE: {e:#}"),
         };
         println!("[{}/{}] {q} → {meta}", i + 1, qs.len());
-        let _ = write!(report, "## {}. {q}\n\n_{meta} · contesto {}_\n\n{text}\n\n---\n\n", i + 1, p.mode);
+        let _ = write!(
+            report,
+            "## {}. {q}\n\n_{meta} · contesto {} ~{} token_\n\n{}{text}\n\n---\n\n",
+            i + 1,
+            p.mode,
+            p.context_tokens,
+            calls.iter().map(|c| format!("> {c}\n")).collect::<String>() + if calls.is_empty() { "" } else { "\n" }
+        );
         std::fs::write(out, &report)?;
         if i + 1 < qs.len() {
             std::thread::sleep(Duration::from_secs(5));

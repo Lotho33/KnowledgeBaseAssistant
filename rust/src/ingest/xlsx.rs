@@ -8,17 +8,26 @@ use std::path::Path;
 use anyhow::Result;
 use calamine::{open_workbook_auto, Data, Reader};
 
-pub fn extract(path: &Path) -> Result<(String, i64, Vec<String>)> {
+/// Un foglio letto: nome e griglia (righe e colonne vuote tolte, celle unite riempite).
+pub struct Sheet {
+    pub name: String,
+    pub rows: Vec<Vec<String>>,
+}
+
+/// Legge tutti i fogli. Le celle unite vengono riempite con il valore della
+/// cella in alto a sinistra.
+pub fn read_sheets(path: &Path) -> Result<(Vec<Sheet>, Vec<String>)> {
     let mut wb = open_workbook_auto(path)?;
     let mut warnings = Vec::new();
     let merged = merged_regions(path);
-    let mut md = String::new();
+    let mut sheets = Vec::new();
     let names = wb.sheet_names().to_vec();
-    for (i, name) in names.iter().enumerate() {
+    for name in names.iter() {
         let range = match wb.worksheet_range(name) {
             Ok(r) => r,
             Err(e) => {
                 warnings.push(format!("foglio \"{name}\" non leggibile: {e}"));
+                sheets.push(Sheet { name: name.clone(), rows: vec![] });
                 continue;
             }
         };
@@ -42,16 +51,24 @@ pub fn extract(path: &Path) -> Result<(String, i64, Vec<String>)> {
                 }
             }
         }
-        let grid = trim_grid(grid);
-        md.push_str(&format!("<!-- p:{} -->\n## Foglio: {name}\n\n", i + 1));
-        if grid.is_empty() {
+        sheets.push(Sheet { name: name.clone(), rows: trim_grid(grid) });
+    }
+    Ok((sheets, warnings))
+}
+
+pub fn extract(path: &Path) -> Result<(String, i64, Vec<String>)> {
+    let (sheets, warnings) = read_sheets(path)?;
+    let mut md = String::new();
+    for (i, sh) in sheets.iter().enumerate() {
+        md.push_str(&format!("<!-- p:{} -->\n## Foglio: {}\n\n", i + 1, sh.name));
+        if sh.rows.is_empty() {
             md.push_str("_(foglio vuoto)_\n\n");
         } else {
-            md.push_str(&rows_to_markdown(&grid));
+            md.push_str(&rows_to_markdown(&sh.rows));
             md.push('\n');
         }
     }
-    Ok((md, names.len() as i64, warnings))
+    Ok((md, sheets.len() as i64, warnings))
 }
 
 /// Celle unite di tutti i fogli: (foglio, (riga, col) inizio, (riga, col) fine).

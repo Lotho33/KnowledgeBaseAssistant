@@ -19,6 +19,11 @@ pub fn extract_text(path: &Path) -> Result<(String, i64, Vec<String>)> {
 }
 
 pub fn extract_csv(path: &Path) -> Result<(String, i64, Vec<String>)> {
+    Ok((super::xlsx::rows_to_markdown(&csv_rows(path)?), 1, vec![]))
+}
+
+/// Righe di un CSV (separatore ; , o tab, scelto dalla prima riga).
+pub fn csv_rows(path: &Path) -> Result<Vec<Vec<String>>> {
     let s = read_lossy(path)?;
     let first = s.lines().next().unwrap_or_default();
     let sep = [';', ',', '\t']
@@ -30,5 +35,5 @@ pub fn extract_csv(path: &Path) -> Result<(String, i64, Vec<String>)> {
         .filter(|l| !l.trim().is_empty())
         .map(|l| l.split(sep).map(|c| c.trim().trim_matches('"').to_string()).collect())
         .collect();
-    Ok((super::xlsx::rows_to_markdown(&rows), 1, vec![]))
+    Ok(rows)
 }

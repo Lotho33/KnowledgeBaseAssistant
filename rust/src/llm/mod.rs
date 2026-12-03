@@ -3,21 +3,58 @@ pub mod openai;
 
 #[derive(Debug, Clone)]
 pub struct Turn {
-    /// "user" oppure "model".
+    /// "user", "model" oppure "tool" (risultati degli strumenti).
     pub role: String,
     pub text: String,
     /// Immagini allegate (solo per i messaggi dell'utente).
     pub images: Vec<InlineImage>,
+    /// Strumenti chiamati dal modello in questo turno.
+    pub calls: Vec<ToolCall>,
+    /// Risultati degli strumenti (turno "tool").
+    pub results: Vec<ToolResult>,
 }
 
 impl Turn {
     pub fn user(text: impl Into<String>) -> Self {
-        Self { role: "user".into(), text: text.into(), images: Vec::new() }
+        Self { role: "user".into(), text: text.into(), images: Vec::new(), calls: Vec::new(), results: Vec::new() }
     }
 
     pub fn model(text: impl Into<String>) -> Self {
-        Self { role: "model".into(), text: text.into(), images: Vec::new() }
+        Self { role: "model".into(), ..Self::user(text) }
     }
+}
+
+/// Strumento che il modello può chiamare (parametri in JSON Schema).
+#[derive(Debug, Clone)]
+pub struct Tool {
+    pub name: String,
+    pub description: String,
+    pub parameters: serde_json::Value,
+}
+
+#[derive(Debug, Clone)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub args: serde_json::Value,
+    /// Firma del ragionamento (Gemini 3): va rimandata insieme alla chiamata.
+    pub signature: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ToolResult {
+    pub id: String,
+    pub name: String,
+    pub content: String,
+}
+
+/// Esito di una chiamata in streaming.
+#[derive(Debug, Default)]
+pub struct StreamOut {
+    pub usage: Usage,
+    /// Testo prodotto (già passato a `on_delta`).
+    pub text: String,
+    pub calls: Vec<ToolCall>,
 }
 
 /// Immagine da inviare al modello (es. una pagina di PDF renderizzata).
@@ -48,6 +85,8 @@ pub struct ModelInfo {
     pub input_token_limit: i64,
     /// Accetta immagini in ingresso.
     pub vision: bool,
+    /// Supporta la chiamata di strumenti.
+    pub tools: bool,
 }
 
 use anyhow::Result;
@@ -79,14 +118,16 @@ impl Clients {
         model: &str,
         system: &str,
         turns: &[Turn],
+        tools: &[Tool],
+        allow_calls: bool,
         on_delta: impl FnMut(&str) -> Result<()>,
-    ) -> Result<Usage> {
+    ) -> Result<StreamOut> {
         if let Some(m) = model.strip_prefix(OPENROUTER_PREFIX) {
             let c = self.openrouter.as_ref().ok_or_else(|| anyhow::anyhow!("OpenRouter non configurato"))?;
-            c.stream(m, system, turns, on_delta)
+            c.stream(m, system, turns, tools, allow_calls, on_delta)
         } else {
             let c = self.gemini.as_ref().ok_or_else(|| anyhow::anyhow!("Gemini non configurato"))?;
-            c.stream(model, system, turns, on_delta)
+            c.stream(model, system, turns, tools, allow_calls, on_delta)
         }
     }
 }
@@ -120,6 +161,26 @@ pub fn generate_with_fallback(
     models: &[String],
     system: &str,
     turns: &[Turn],
+    on_status: impl FnMut(&str),
+    on_delta: impl FnMut(&str) -> Result<()>,
+) -> Result<(String, Usage)> {
+    generate_with_tools(g, models, system, turns, &[], |_| String::new(), on_status, on_delta)
+}
+
+/// Giri massimi di consultazione degli strumenti prima di chiedere la risposta.
+const MAX_TOOL_ROUNDS: usize = 6;
+
+/// Come `generate_with_fallback`, ma il modello può chiamare gli strumenti
+/// `tools`: `run_tool` li esegue e il risultato torna al modello, finché non
+/// risponde (al più `MAX_TOOL_ROUNDS` giri).
+#[allow(clippy::too_many_arguments)]
+pub fn generate_with_tools(
+    g: &Clients,
+    models: &[String],
+    system: &str,
+    turns: &[Turn],
+    tools: &[Tool],
+    mut run_tool: impl FnMut(&ToolCall) -> String,
     mut on_status: impl FnMut(&str),
     mut on_delta: impl FnMut(&str) -> Result<()>,
 ) -> Result<(String, Usage)> {
@@ -132,14 +193,42 @@ pub fn generate_with_fallback(
             on_status(&format!("Provo con il modello {name}…"));
         }
         let mut attempts = 0;
+        let mut convo: Vec<Turn> = turns.to_vec();
+        let mut total = Usage::default();
+        // Testo già mostrato all'utente: da lì in poi non si può più passare
+        // a un altro modello (ripartirebbe da capo), ma si può riprovare.
+        let mut shown = false;
+        let mut round = 0;
         loop {
+            let allow_calls = !tools.is_empty() && round < MAX_TOOL_ROUNDS;
             let mut produced = false;
-            let res = g.stream(model, system, turns, |d| {
+            let res = g.stream(model, system, &convo, tools, allow_calls, |d| {
                 produced = true;
                 on_delta(d)
             });
+            shown |= produced;
             match res {
-                Ok(u) => return Ok((model.clone(), u)),
+                Ok(out) => {
+                    total.prompt_tokens += out.usage.prompt_tokens;
+                    total.cached_tokens += out.usage.cached_tokens;
+                    total.output_tokens += out.usage.output_tokens;
+                    if out.calls.is_empty() {
+                        if out.text.trim().is_empty() {
+                            anyhow::bail!("il modello non ha prodotto alcuna risposta");
+                        }
+                        return Ok((model.clone(), total));
+                    }
+                    round += 1;
+                    let results = out
+                        .calls
+                        .iter()
+                        .map(|c| ToolResult { id: c.id.clone(), name: c.name.clone(), content: run_tool(c) })
+                        .collect();
+                    convo.push(Turn { calls: out.calls, ..Turn::model(out.text) });
+                    convo.push(Turn { role: "tool".into(), results, ..Turn::user("") });
+                    attempts = 0;
+                }
+                // Interrotta a metà testo: niente nuovo tentativo.
                 Err(e) if produced => return Err(e),
                 Err(e) => match e.downcast_ref::<ProviderError>() {
                     Some(ProviderError::RateLimited { retry_secs }) if attempts < 3 && *retry_secs <= MAX_WAIT_SECS => {
@@ -171,6 +260,9 @@ pub fn generate_with_fallback(
                     _ => return Err(e),
                 },
             }
+        }
+        if shown {
+            return Err(last_err.unwrap_or_else(|| anyhow::anyhow!("risposta interrotta")));
         }
     }
     Err(last_err.unwrap_or_else(|| anyhow::anyhow!("nessun modello disponibile")))

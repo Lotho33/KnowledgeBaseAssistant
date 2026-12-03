@@ -166,9 +166,10 @@ class _DocumentsPageState extends State<DocumentsPage> {
                         'I documenti originali restano intatti nella loro '
                         'cartella; l\'assistente li compila in una knowledge '
                         'base pulita (testo, tabelle, immagini descritte) ed '
-                        'è quella che legge. I documenti «sempre nel '
-                        'contesto» vengono letti integralmente a ogni '
-                        'domanda, gli altri tramite ricerca.',
+                        'è quella che legge. «Base»: regole e procedure, '
+                        'lette integralmente a ogni domanda. «Archivio»: '
+                        'listini e tabelle, interrogati solo quando servono '
+                        'con il valore esatto e la riga di origine.',
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                           color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
@@ -368,24 +369,36 @@ class _DocumentsPageState extends State<DocumentsPage> {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(
-                        'Sempre nel contesto',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: c.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
                       Tooltip(
                         message: d.pinned
-                            ? 'Letto integralmente a ogni domanda'
-                            : 'Consultato tramite ricerca',
-                        child: Switch(
-                          value: d.pinned,
-                          onChanged: (v) async {
+                            ? 'Conoscenza di base: letto integralmente a ogni domanda'
+                            : _isTable(d)
+                            ? 'Archivio consultabile: le tabelle vengono interrogate solo quando servono, con il valore esatto e la riga di origine'
+                            : 'Archivio consultabile: si usano solo le parti pertinenti alla domanda',
+                        child: SegmentedButton<bool>(
+                          showSelectedIcon: false,
+                          style: const ButtonStyle(
+                            visualDensity: VisualDensity.compact,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          segments: const [
+                            ButtonSegment(
+                              value: true,
+                              icon: Icon(Icons.auto_stories_outlined, size: 16),
+                              label: Text('Base'),
+                            ),
+                            ButtonSegment(
+                              value: false,
+                              icon: Icon(Icons.inventory_2_outlined, size: 16),
+                              label: Text('Archivio'),
+                            ),
+                          ],
+                          selected: {d.pinned},
+                          onSelectionChanged: (v) async {
                             await doc_api.setDocumentPinned(
                               workspace: state.workspaceId!,
                               id: d.id,
-                              pinned: v,
+                              pinned: v.first,
                             );
                             await state.refreshDocuments();
                           },
@@ -437,6 +450,9 @@ class _DocumentsPageState extends State<DocumentsPage> {
     }
     return null;
   }
+
+  static bool _isTable(doc_api.DocumentInfo d) =>
+      const ['xlsx', 'xlsm', 'xls', 'ods', 'csv'].contains(d.kind);
 
   Widget _statusChip(doc_api.DocumentInfo d) {
     final c = Theme.of(context).colorScheme;

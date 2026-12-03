@@ -10,7 +10,7 @@ use anyhow::{anyhow, bail, Result};
 use base64::Engine;
 use serde_json::{json, Value};
 
-use super::{ModelInfo, Turn, Usage};
+use super::{ModelInfo, StreamOut, Tool, ToolCall, Turn};
 
 const BASE: &str = "https://generativelanguage.googleapis.com/v1beta";
 
@@ -57,6 +57,7 @@ impl Gemini {
                     display_name: m["displayName"].as_str().unwrap_or_default().to_string(),
                     input_token_limit: m["inputTokenLimit"].as_i64().unwrap_or(0),
                     vision: true,
+                    tools: true,
                 });
             }
             match v["nextPageToken"].as_str() {
@@ -73,19 +74,23 @@ impl Gemini {
         model: &str,
         system: &str,
         turns: &[Turn],
+        tools: &[Tool],
+        allow_calls: bool,
         mut on_delta: impl FnMut(&str) -> Result<()>,
-    ) -> Result<Usage> {
-        let body = json!({
+    ) -> Result<StreamOut> {
+        let mut body = json!({
             "systemInstruction": { "parts": [{ "text": system }] },
-            "contents": turns.iter().map(|t| {
-                let mut parts: Vec<Value> = t.images.iter().map(|i| json!({
-                    "inline_data": { "mime_type": i.mime, "data": i.base64() }
-                })).collect();
-                parts.push(json!({ "text": t.text }));
-                json!({ "role": t.role, "parts": parts })
-            }).collect::<Vec<_>>(),
+            "contents": turns.iter().map(turn_json).collect::<Vec<_>>(),
             "generationConfig": { "temperature": 0.2 },
         });
+        if !tools.is_empty() {
+            body["tools"] = json!([{ "functionDeclarations": tools.iter().map(|t| json!({
+                "name": t.name, "description": t.description, "parameters": t.parameters,
+            })).collect::<Vec<_>>() }]);
+            body["toolConfig"] = json!({ "functionCallingConfig": {
+                "mode": if allow_calls { "AUTO" } else { "NONE" }
+            }});
+        }
         let resp = self
             .http
             .post(format!("{BASE}/{}:streamGenerateContent", model_path(model)))
@@ -97,9 +102,8 @@ impl Gemini {
             check(resp)?;
             unreachable!();
         }
-        let mut usage = Usage::default();
+        let mut out = StreamOut::default();
         let mut finish: Option<String> = None;
-        let mut produced = false;
         for line in BufReader::new(resp).lines() {
             let line = line?;
             let Some(data) = line.strip_prefix("data:") else { continue };
@@ -112,8 +116,15 @@ impl Gemini {
                     if p["thought"].as_bool() == Some(true) {
                         continue;
                     }
-                    if let Some(t) = p["text"].as_str() {
-                        produced = true;
+                    if let Some(f) = p.get("functionCall") {
+                        out.calls.push(ToolCall {
+                            id: f["id"].as_str().unwrap_or_default().to_string(),
+                            name: f["name"].as_str().unwrap_or_default().to_string(),
+                            args: f["args"].clone(),
+                            signature: p["thoughtSignature"].as_str().map(str::to_string),
+                        });
+                    } else if let Some(t) = p["text"].as_str() {
+                        out.text.push_str(t);
                         on_delta(t)?;
                     }
                 }
@@ -122,9 +133,9 @@ impl Gemini {
                 }
             }
             if let Some(u) = v.get("usageMetadata") {
-                usage.prompt_tokens = u["promptTokenCount"].as_i64().unwrap_or(0);
-                usage.cached_tokens = u["cachedContentTokenCount"].as_i64().unwrap_or(0);
-                usage.output_tokens = u["candidatesTokenCount"].as_i64().unwrap_or(0);
+                out.usage.prompt_tokens = u["promptTokenCount"].as_i64().unwrap_or(0);
+                out.usage.cached_tokens = u["cachedContentTokenCount"].as_i64().unwrap_or(0);
+                out.usage.output_tokens = u["candidatesTokenCount"].as_i64().unwrap_or(0);
             }
         }
         match finish.as_deref() {
@@ -132,10 +143,10 @@ impl Gemini {
                 bail!("risposta interrotta dai filtri del provider ({})", finish.unwrap())
             }
             Some("MAX_TOKENS") => on_delta("\n\n_(risposta troncata: limite di lunghezza raggiunto)_")?,
-            _ if !produced => bail!("il modello non ha prodotto alcuna risposta"),
+            _ if out.text.is_empty() && out.calls.is_empty() => bail!("il modello non ha prodotto alcuna risposta"),
             _ => {}
         }
-        Ok(usage)
+        Ok(out)
     }
 
     /// Converte un PDF in Markdown facendolo leggere al modello (testo + immagini).
@@ -176,6 +187,44 @@ impl Gemini {
         }
         Ok(strip_code_fence(&text))
     }
+}
+
+/// Un turno nel formato di Gemini (testo, immagini, chiamate e risultati).
+fn turn_json(t: &Turn) -> Value {
+    if t.role == "tool" {
+        let parts: Vec<Value> = t
+            .results
+            .iter()
+            .map(|r| {
+                let mut f = json!({ "name": r.name, "response": { "risultato": r.content } });
+                if !r.id.is_empty() {
+                    f["id"] = json!(r.id);
+                }
+                json!({ "functionResponse": f })
+            })
+            .collect();
+        return json!({ "role": "user", "parts": parts });
+    }
+    let mut parts: Vec<Value> = t
+        .images
+        .iter()
+        .map(|i| json!({ "inline_data": { "mime_type": i.mime, "data": i.base64() } }))
+        .collect();
+    if !t.text.is_empty() || t.calls.is_empty() {
+        parts.push(json!({ "text": t.text }));
+    }
+    for c in &t.calls {
+        let mut f = json!({ "name": c.name, "args": c.args });
+        if !c.id.is_empty() {
+            f["id"] = json!(c.id);
+        }
+        let mut part = json!({ "functionCall": f });
+        if let Some(sig) = &c.signature {
+            part["thoughtSignature"] = json!(sig);
+        }
+        parts.push(part);
+    }
+    json!({ "role": t.role, "parts": parts })
 }
 
 fn model_path(model: &str) -> String {
@@ -312,7 +361,7 @@ mod tests {
     use super::*;
 
     fn m(id: &str) -> ModelInfo {
-        ModelInfo { id: id.into(), display_name: id.into(), input_token_limit: 1_000_000 , vision: true}
+        ModelInfo { id: id.into(), display_name: id.into(), input_token_limit: 1_000_000 , vision: true, tools: true }
     }
 
     #[test]

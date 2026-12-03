@@ -120,10 +120,14 @@ fn ingest_file(store: &mut crate::store::Store, rel: &str, sha: &str) -> Result<
         },
         &sections,
     )?;
-    // I fogli di calcolo grandi non stanno sempre nel contesto: vengono
-    // consultati tramite ricerca (l'utente può comunque fissarli).
+    // I fogli di calcolo (salvo i piccolissimi) vanno nell'archivio
+    // consultabile: tabelle interrogate solo quando servono. L'utente può
+    // comunque spostarli nella conoscenza di base.
     if is_spreadsheet(&extracted.kind) && estimate_tokens(&extracted.markdown) > LARGE_TABLE_TOKENS {
         store.set_pinned(id, false)?;
+    }
+    if let Err(e) = crate::archive::ensure(store) {
+        eprintln!("archivio non aggiornato: {e:#}");
     }
     crate::compile::kick();
     Ok(id)
@@ -237,10 +241,15 @@ pub fn sync_originals(workspace: String) -> Result<SyncReport> {
             report.removed.push(path.trim_start_matches(&prefix).to_string());
         }
     }
+    if !(report.added.is_empty() && report.updated.is_empty() && report.removed.is_empty()) {
+        if let Err(e) = crate::archive::ensure(&store) {
+            report.errors.push(format!("archivio: {e:#}"));
+        }
+    }
     Ok(report)
 }
 
-const LARGE_TABLE_TOKENS: i64 = 20_000;
+const LARGE_TABLE_TOKENS: i64 = 3_000;
 
 fn is_spreadsheet(kind: &str) -> bool {
     matches!(kind, "xlsx" | "xlsm" | "xls" | "ods" | "csv")
@@ -283,7 +292,9 @@ pub fn rename_document(workspace: String, id: i64, title: String) -> Result<()> 
 }
 
 pub fn delete_document(workspace: String, id: i64) -> Result<()> {
-    workspace::open_store(&workspace)?.delete_document(id)
+    let store = workspace::open_store(&workspace)?;
+    store.delete_document(id)?;
+    crate::archive::ensure(&store)
 }
 
 /// Salva una correzione manuale del Markdown di un documento.

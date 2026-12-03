@@ -95,7 +95,9 @@ pub(crate) fn model_candidates(g: &Gemini) -> Result<Vec<String>> {
 }
 
 /// Catena completa per la chat: Gemini, poi i modelli gratuiti di OpenRouter.
-pub(crate) fn chat_candidates(c: &Clients) -> Result<Vec<String>> {
+/// Modelli per le risposte; con `need_tools` solo quelli che sanno chiamare
+/// gli strumenti (servono per consultare l'archivio).
+pub(crate) fn chat_candidates(c: &Clients, need_tools: bool) -> Result<Vec<String>> {
     let mut out = Vec::new();
     if let Some(g) = &c.gemini {
         match model_candidates(g) {
@@ -106,8 +108,9 @@ pub(crate) fn chat_candidates(c: &Clients) -> Result<Vec<String>> {
     }
     if let Some(o) = &c.openrouter {
         let models = cached(OPENROUTER, || o.list_models())?;
+        let usable: Vec<_> = models.iter().filter(|m| !need_tools || m.tools).cloned().collect();
         out.extend(
-            openai::free_candidates(&models, MIN_FALLBACK_CONTEXT)
+            openai::free_candidates(&usable, MIN_FALLBACK_CONTEXT)
                 .into_iter()
                 .map(|m| format!("{OPENROUTER_PREFIX}{m}")),
         );
@@ -201,12 +204,12 @@ pub fn set_compile_provider(provider: String) -> Result<()> {
 
 /// Modello che verrà usato per primo (quello scelto, o quello automatico).
 pub fn effective_model() -> Result<String> {
-    Ok(crate::llm::display_name(&chat_candidates(&clients()?)?[0]))
+    Ok(crate::llm::display_name(&chat_candidates(&clients()?, false)?[0]))
 }
 
 /// Catena completa dei modelli che verranno provati, in ordine.
 pub fn fallback_chain() -> Result<Vec<String>> {
-    Ok(chat_candidates(&clients()?)?.iter().map(|m| crate::llm::display_name(m)).collect())
+    Ok(chat_candidates(&clients()?, false)?.iter().map(|m| crate::llm::display_name(m)).collect())
 }
 
 /// Verifica la chiave OpenRouter, la salva e restituisce le richieste gratuite di oggi.

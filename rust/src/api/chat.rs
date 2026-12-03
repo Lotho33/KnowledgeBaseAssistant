@@ -214,7 +214,7 @@ fn ask_inner(ws: &str, chat_id: i64, question: &str, force_fresh: bool, sink: &S
     let prepared = answer::prepare(&store, instructions.as_deref(), question, budget)?;
 
     let clients = super::settings::clients()?;
-    let models = super::settings::chat_candidates(&clients)?;
+    let models = super::settings::chat_candidates(&clients, !prepared.tools.is_empty())?;
     let _ = sink.add(AnswerEvent::new(
         "status",
         format!(
@@ -228,11 +228,19 @@ fn ask_inner(ws: &str, chat_id: i64, question: &str, force_fresh: bool, sink: &S
     let mut turns = history;
     turns.push(Turn::user(question));
     let mut answer_text = String::new();
-    let (model, usage) = crate::llm::generate_with_fallback(
+    let mut lookups = 0;
+    let (model, usage) = crate::llm::generate_with_tools(
         &clients,
         &models,
         &prepared.system,
         &turns,
+        &prepared.tools,
+        |call| {
+            lookups += 1;
+            let what = call.args["testo"].as_str().map(|t| format!("cerco «{t}»")).unwrap_or_else(|| "leggo le tabelle".into());
+            let _ = sink.add(AnswerEvent::new("status", format!("Consulto l'archivio: {what}…")));
+            crate::archive::run_tool(&store.dir, &call.name, &call.args)
+        },
         |status| {
             let _ = sink.add(AnswerEvent::new("status", status));
         },
@@ -244,9 +252,14 @@ fn ask_inner(ws: &str, chat_id: i64, question: &str, force_fresh: bool, sink: &S
     )?;
 
     let meta = format!(
-        "{} · contesto {} · {} token in ingresso ({} in cache) · {} in uscita",
+        "{} · contesto {}{} · {} token in ingresso ({} in cache) · {} in uscita",
         crate::llm::display_name(&model),
         prepared.mode,
+        match lookups {
+            0 => String::new(),
+            1 => " · 1 consultazione dell'archivio".into(),
+            n => format!(" · {n} consultazioni dell'archivio"),
+        },
         usage.prompt_tokens,
         usage.cached_tokens,
         usage.output_tokens
