@@ -113,8 +113,12 @@ pub(crate) fn model_candidates(g: &Gemini) -> Result<Vec<String>> {
 pub fn chat_candidates(c: &Clients, need_tools: bool) -> Result<Vec<String>> {
     let mut out = Vec::new();
     if let Some(g) = &c.gemini {
+        // Per le risposte niente modelli «lite» (meno affidabili sui casi con
+        // più documenti ed eccezioni): se i flash non sono disponibili si passa
+        // a OpenRouter. Resta valido un lite scelto esplicitamente dall'utente.
+        let chosen = workspace::load_settings()?.model;
         match model_candidates(g) {
-            Ok(m) => out.extend(m),
+            Ok(m) => out.extend(m.into_iter().filter(|m| !m.contains("lite") || chosen.as_deref() == Some(m.as_str()))),
             Err(e) if c.openrouter.is_none() => return Err(e),
             Err(_) => {}
         }

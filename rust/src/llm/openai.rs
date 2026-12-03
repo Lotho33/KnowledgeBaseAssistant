@@ -243,7 +243,7 @@ fn check(resp: reqwest::blocking::Response) -> Result<Value> {
 /// ampio (i documenti vanno nel prompt), modelli generalisti e grandi prima.
 pub fn free_candidates(models: &[ModelInfo], min_context: i64) -> Vec<String> {
     let excluded = ["toolcall", "1.7b", "nano", "omni", "-vl", "vision", "coder", "guard", "embed"];
-    let preferred = ["google/gemma", "nvidia/nemotron-3-ultra", "nvidia/nemotron-3.5-super", "deepseek", "qwen", "mistral", "meta-llama"];
+    let preferred = ["nvidia/nemotron-3-ultra", "nvidia/nemotron-3.5-super", "google/gemma", "deepseek", "qwen", "mistral", "meta-llama"];
     let mut v: Vec<&ModelInfo> = models
         .iter()
         .filter(|m| m.id.ends_with(":free"))
@@ -295,7 +295,7 @@ mod tests {
         ];
         assert_eq!(
             free_candidates(&ms, 128_000),
-            vec!["google/gemma-4-31b-it:free", "nvidia/nemotron-3-ultra-550b-a55b:free"]
+            vec!["nvidia/nemotron-3-ultra-550b-a55b:free", "google/gemma-4-31b-it:free"]
         );
     }
 
