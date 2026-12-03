@@ -22,6 +22,11 @@ Future<void> deleteApiKey() =>
 Future<List<ModelOption>> listModels() =>
     RustLib.instance.api.crateApiSettingsListModels();
 
+/// Attiva o disattiva Gemini (risposte e compilazione); da disattivato si usa
+/// solo OpenRouter.
+Future<void> setGeminiEnabled({required bool enabled}) =>
+    RustLib.instance.api.crateApiSettingsSetGeminiEnabled(enabled: enabled);
+
 Future<void> setCompileProvider({required String provider}) =>
     RustLib.instance.api.crateApiSettingsSetCompileProvider(provider: provider);
 
@@ -73,6 +78,9 @@ class AppSettings {
   /// "gemini" | "openrouter" | "openrouter_only"
   final String compileProvider;
 
+  /// false = Gemini disattivato, si usa solo OpenRouter.
+  final bool geminiEnabled;
+
   /// None = scelta automatica.
   final String? model;
   final PlatformInt64 contextBudget;
@@ -81,6 +89,7 @@ class AppSettings {
     required this.hasApiKey,
     required this.hasOpenrouterKey,
     required this.compileProvider,
+    required this.geminiEnabled,
     this.model,
     required this.contextBudget,
   });
@@ -90,6 +99,7 @@ class AppSettings {
       hasApiKey.hashCode ^
       hasOpenrouterKey.hashCode ^
       compileProvider.hashCode ^
+      geminiEnabled.hashCode ^
       model.hashCode ^
       contextBudget.hashCode;
 
@@ -101,6 +111,7 @@ class AppSettings {
           hasApiKey == other.hasApiKey &&
           hasOpenrouterKey == other.hasOpenrouterKey &&
           compileProvider == other.compileProvider &&
+          geminiEnabled == other.geminiEnabled &&
           model == other.model &&
           contextBudget == other.contextBudget;
 }

@@ -73,7 +73,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1056274857;
+  int get rustContentHash => 1456940365;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -252,6 +252,8 @@ abstract class RustLibApi extends BaseApi {
     required PlatformInt64 messageId,
     required PlatformInt64 value,
   });
+
+  Future<void> crateApiSettingsSetGeminiEnabled({required bool enabled});
 
   Future<void> crateApiSettingsSetModel({String? model});
 
@@ -1810,6 +1812,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<void> crateApiSettingsSetGeminiEnabled({required bool enabled}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_bool(enabled, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 50,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiSettingsSetGeminiEnabledConstMeta,
+        argValues: [enabled],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSettingsSetGeminiEnabledConstMeta =>
+      const TaskConstMeta(
+        debugName: "set_gemini_enabled",
+        argNames: ["enabled"],
+      );
+
+  @override
   Future<void> crateApiSettingsSetModel({String? model}) {
     return handler.executeNormal(
       NormalTask(
@@ -1819,7 +1852,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 50,
+            funcId: 51,
             port: port_,
           );
         },
@@ -1849,7 +1882,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 51,
+            funcId: 52,
             port: port_,
           );
         },
@@ -1881,7 +1914,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 52,
+            funcId: 53,
             port: port_,
           );
         },
@@ -1908,7 +1941,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 53)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 54)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_list_String,
@@ -1936,7 +1969,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 54,
+            funcId: 55,
             port: port_,
           );
         },
@@ -1970,7 +2003,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 55,
+            funcId: 56,
             port: port_,
           );
         },
@@ -2029,14 +2062,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   AppSettings dco_decode_app_settings(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return AppSettings(
       hasApiKey: dco_decode_bool(arr[0]),
       hasOpenrouterKey: dco_decode_bool(arr[1]),
       compileProvider: dco_decode_String(arr[2]),
-      model: dco_decode_opt_String(arr[3]),
-      contextBudget: dco_decode_i_64(arr[4]),
+      geminiEnabled: dco_decode_bool(arr[3]),
+      model: dco_decode_opt_String(arr[4]),
+      contextBudget: dco_decode_i_64(arr[5]),
     );
   }
 
@@ -2365,12 +2399,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_hasApiKey = sse_decode_bool(deserializer);
     var var_hasOpenrouterKey = sse_decode_bool(deserializer);
     var var_compileProvider = sse_decode_String(deserializer);
+    var var_geminiEnabled = sse_decode_bool(deserializer);
     var var_model = sse_decode_opt_String(deserializer);
     var var_contextBudget = sse_decode_i_64(deserializer);
     return AppSettings(
       hasApiKey: var_hasApiKey,
       hasOpenrouterKey: var_hasOpenrouterKey,
       compileProvider: var_compileProvider,
+      geminiEnabled: var_geminiEnabled,
       model: var_model,
       contextBudget: var_contextBudget,
     );
@@ -2798,6 +2834,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.hasApiKey, serializer);
     sse_encode_bool(self.hasOpenrouterKey, serializer);
     sse_encode_String(self.compileProvider, serializer);
+    sse_encode_bool(self.geminiEnabled, serializer);
     sse_encode_opt_String(self.model, serializer);
     sse_encode_i_64(self.contextBudget, serializer);
   }

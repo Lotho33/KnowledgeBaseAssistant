@@ -30,6 +30,8 @@ pub struct AppSettings {
     pub has_openrouter_key: bool,
     /// "gemini" | "openrouter" | "openrouter_only"
     pub compile_provider: String,
+    /// false = Gemini disattivato, si usa solo OpenRouter.
+    pub gemini_enabled: bool,
     /// None = scelta automatica.
     pub model: Option<String>,
     pub context_budget: i64,
@@ -67,10 +69,19 @@ fn openrouter_client() -> Result<Option<OpenAiCompat>> {
 
 /// Tutti i provider configurati. Errore se non ce n'è nessuno.
 pub(crate) fn clients() -> Result<Clients> {
-    let gemini = crate::secrets::get(PROVIDER)?.map(|k| Gemini::new(&k)).transpose()?;
+    let disabled = workspace::load_settings()?.gemini_disabled;
+    let gemini = if disabled {
+        None
+    } else {
+        crate::secrets::get(PROVIDER)?.map(|k| Gemini::new(&k)).transpose()?
+    };
     let openrouter = openrouter_client()?;
     if gemini.is_none() && openrouter.is_none() {
-        return Err(anyhow!("nessuna chiave API configurata: aprila nelle Impostazioni"));
+        return Err(anyhow!(if disabled {
+            "Gemini è disattivato e OpenRouter non è configurato: riattiva Gemini o aggiungi la chiave OpenRouter nelle Impostazioni"
+        } else {
+            "nessuna chiave API configurata: aprila nelle Impostazioni"
+        }));
     }
     Ok(Clients { gemini, openrouter })
 }
@@ -127,6 +138,7 @@ pub fn get_settings() -> Result<AppSettings> {
         has_api_key: crate::secrets::get(PROVIDER)?.is_some(),
         has_openrouter_key: crate::secrets::get(OPENROUTER)?.is_some(),
         compile_provider: s.compile_provider.clone().unwrap_or_else(|| "gemini".into()),
+        gemini_enabled: !s.gemini_disabled,
         model: s.model,
         context_budget: s.context_budget.unwrap_or(workspace::DEFAULT_CONTEXT_BUDGET),
     })
@@ -192,6 +204,16 @@ pub(crate) fn compile_candidates(c: &Clients, vision: bool) -> Result<Vec<String
         }));
     }
     Ok(out)
+}
+
+/// Attiva o disattiva Gemini (risposte e compilazione); da disattivato si usa
+/// solo OpenRouter.
+pub fn set_gemini_enabled(enabled: bool) -> Result<()> {
+    let mut s = workspace::load_settings()?;
+    s.gemini_disabled = !enabled;
+    workspace::save_settings(&s)?;
+    crate::compile::kick();
+    Ok(())
 }
 
 pub fn set_compile_provider(provider: String) -> Result<()> {

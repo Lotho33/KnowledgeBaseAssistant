@@ -44,6 +44,9 @@ pub struct Settings {
     /// poi OpenRouter), "openrouter" (OpenRouter, poi Gemini) o
     /// "openrouter_only". None = "gemini".
     pub compile_provider: Option<String>,
+    /// Gemini disattivato dall'utente: si usa solo OpenRouter.
+    #[serde(default)]
+    pub gemini_disabled: bool,
 }
 
 pub const DEFAULT_CONTEXT_BUDGET: i64 = 250_000;

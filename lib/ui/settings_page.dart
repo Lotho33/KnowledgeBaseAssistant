@@ -142,6 +142,32 @@ class _SettingsPageState extends State<SettingsPage> {
           'Modello linguistico (Google Gemini)',
           icon: Icons.auto_awesome_outlined,
           [
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Usa Gemini'),
+              subtitle: Text(
+                s?.geminiEnabled ?? true
+                    ? 'Risposte e compilazione usano Gemini; OpenRouter resta '
+                          'la riserva.'
+                    : 'Gemini è disattivato: risposte e compilazione usano solo '
+                          'OpenRouter.',
+              ),
+              value: s?.geminiEnabled ?? true,
+              onChanged: (v) async {
+                await settings_api.setGeminiEnabled(enabled: v);
+                await state.refreshSettings();
+                await _loadFallback();
+              },
+            ),
+            if (!(s?.geminiEnabled ?? true) && !(s?.hasOpenrouterKey ?? false))
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  'Senza Gemini serve la chiave OpenRouter (sezione sotto).',
+                  style: TextStyle(color: theme.colorScheme.error),
+                ),
+              ),
+            const SizedBox(height: 4),
             Text(
               s?.hasApiKey ?? false
                   ? 'Chiave API configurata.'

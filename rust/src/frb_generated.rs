@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1056274857;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1456940365;
 
 // Section: executor
 
@@ -1802,6 +1802,41 @@ fn wire__crate__api__chat__set_feedback_impl(
         },
     )
 }
+fn wire__crate__api__settings__set_gemini_enabled_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "set_gemini_enabled",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_enabled = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let output_ok = crate::api::settings::set_gemini_enabled(api_enabled)?;
+                        std::result::Result::Ok(output_ok)
+                    })(),
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__settings__set_model_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -2067,12 +2102,14 @@ impl SseDecode for crate::api::settings::AppSettings {
         let mut var_hasApiKey = <bool>::sse_decode(deserializer);
         let mut var_hasOpenrouterKey = <bool>::sse_decode(deserializer);
         let mut var_compileProvider = <String>::sse_decode(deserializer);
+        let mut var_geminiEnabled = <bool>::sse_decode(deserializer);
         let mut var_model = <Option<String>>::sse_decode(deserializer);
         let mut var_contextBudget = <i64>::sse_decode(deserializer);
         return crate::api::settings::AppSettings {
             has_api_key: var_hasApiKey,
             has_openrouter_key: var_hasOpenrouterKey,
             compile_provider: var_compileProvider,
+            gemini_enabled: var_geminiEnabled,
             model: var_model,
             context_budget: var_contextBudget,
         };
@@ -2558,18 +2595,21 @@ fn pde_ffi_dispatcher_primary_impl(
             wire__crate__api__documents__set_document_pinned_impl(port, ptr, rust_vec_len, data_len)
         }
         49 => wire__crate__api__chat__set_feedback_impl(port, ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__settings__set_model_impl(port, ptr, rust_vec_len, data_len),
-        51 => {
+        50 => {
+            wire__crate__api__settings__set_gemini_enabled_impl(port, ptr, rust_vec_len, data_len)
+        }
+        51 => wire__crate__api__settings__set_model_impl(port, ptr, rust_vec_len, data_len),
+        52 => {
             wire__crate__api__settings__set_openrouter_key_impl(port, ptr, rust_vec_len, data_len)
         }
-        52 => wire__crate__api__settings__set_workspace_instructions_impl(
+        53 => wire__crate__api__settings__set_workspace_instructions_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        54 => wire__crate__api__documents__sync_originals_impl(port, ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__documents__update_document_markdown_impl(
+        55 => wire__crate__api__documents__sync_originals_impl(port, ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__documents__update_document_markdown_impl(
             port,
             ptr,
             rust_vec_len,
@@ -2589,7 +2629,7 @@ fn pde_ffi_dispatcher_sync_impl(
     match func_id {
         9 => wire__crate__api__settings__default_instructions_impl(ptr, rust_vec_len, data_len),
         19 => wire__crate__api__app__export_file_name_impl(ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__documents__supported_extensions_impl(ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__documents__supported_extensions_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -2623,6 +2663,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::settings::AppSettings {
             self.has_api_key.into_into_dart().into_dart(),
             self.has_openrouter_key.into_into_dart().into_dart(),
             self.compile_provider.into_into_dart().into_dart(),
+            self.gemini_enabled.into_into_dart().into_dart(),
             self.model.into_into_dart().into_dart(),
             self.context_budget.into_into_dart().into_dart(),
         ]
@@ -2954,6 +2995,7 @@ impl SseEncode for crate::api::settings::AppSettings {
         <bool>::sse_encode(self.has_api_key, serializer);
         <bool>::sse_encode(self.has_openrouter_key, serializer);
         <String>::sse_encode(self.compile_provider, serializer);
+        <bool>::sse_encode(self.gemini_enabled, serializer);
         <Option<String>>::sse_encode(self.model, serializer);
         <i64>::sse_encode(self.context_budget, serializer);
     }
