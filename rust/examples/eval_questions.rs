@@ -21,22 +21,36 @@ fn main() -> anyhow::Result<()> {
     let [data, ws, key_file, questions, out] = &a[..5] else { panic!("argomenti mancanti") };
     workspace::set_data_dir(std::path::Path::new(data))?;
     let store = workspace::open_store(ws)?;
-    let g = Gemini::new(std::fs::read_to_string(key_file)?.trim())?;
-    // Riserva facoltativa: chiave OpenRouter in KBA_OPENROUTER_KEY_FILE.
-    let openrouter = std::env::var("KBA_OPENROUTER_KEY_FILE")
-        .ok()
-        .map(|f| llm::openai::OpenAiCompat::openrouter(std::fs::read_to_string(f).unwrap().trim()))
-        .transpose()?;
-    let mut models = gemini::candidates(&g.list_models()?);
+    // `app` al posto del file chiave: stessi provider e modelli dell'app
+    // (portachiavi di sistema, impostazioni «Usa Gemini» comprese).
+    let (clients, mut models) = if key_file == "app" {
+        let c = kba_core::api::settings::clients()?;
+        if let Some(o) = &c.openrouter {
+            if let Ok(q) = o.free_quota() {
+                eprintln!("OpenRouter: {} richieste gratuite usate oggi su {}", q.used, q.limit);
+            }
+        }
+        let m = kba_core::api::settings::chat_candidates(&c, true)?;
+        (c, m)
+    } else {
+        let g = Gemini::new(std::fs::read_to_string(key_file)?.trim())?;
+        // Riserva facoltativa: chiave OpenRouter in KBA_OPENROUTER_KEY_FILE.
+        let openrouter = std::env::var("KBA_OPENROUTER_KEY_FILE")
+            .ok()
+            .map(|f| llm::openai::OpenAiCompat::openrouter(std::fs::read_to_string(f).unwrap().trim()))
+            .transpose()?;
+        let mut models = gemini::candidates(&g.list_models()?);
+        if let Some(o) = &openrouter {
+            for m in llm::openai::free_candidates(&o.list_models()?, 128_000) {
+                models.push(format!("{}{m}", llm::OPENROUTER_PREFIX));
+            }
+        }
+        (llm::Clients { gemini: Some(g), openrouter }, models)
+    };
     if let Some(m) = a.get(5) {
         models.insert(0, m.clone());
     }
-    if let Some(o) = &openrouter {
-        for m in llm::openai::free_candidates(&o.list_models()?, 128_000) {
-            models.push(format!("{}{m}", llm::OPENROUTER_PREFIX));
-        }
-    }
-    let clients = llm::Clients { gemini: Some(g), openrouter };
+    eprintln!("modelli: {}", models.iter().map(|m| llm::display_name(m)).collect::<Vec<_>>().join(", "));
     let model = models[0].clone();
     let instructions = store.get_setting("instructions")?;
     let mut report = format!("# Valutazione — {model}\n\n");

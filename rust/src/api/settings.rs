@@ -68,7 +68,8 @@ fn openrouter_client() -> Result<Option<OpenAiCompat>> {
 }
 
 /// Tutti i provider configurati. Errore se non ce n'è nessuno.
-pub(crate) fn clients() -> Result<Clients> {
+#[flutter_rust_bridge::frb(ignore)]
+pub fn clients() -> Result<Clients> {
     let disabled = workspace::load_settings()?.gemini_disabled;
     let gemini = if disabled {
         None
@@ -108,7 +109,8 @@ pub(crate) fn model_candidates(g: &Gemini) -> Result<Vec<String>> {
 /// Catena completa per la chat: Gemini, poi i modelli gratuiti di OpenRouter.
 /// Modelli per le risposte; con `need_tools` solo quelli che sanno chiamare
 /// gli strumenti (servono per consultare l'archivio).
-pub(crate) fn chat_candidates(c: &Clients, need_tools: bool) -> Result<Vec<String>> {
+#[flutter_rust_bridge::frb(ignore)]
+pub fn chat_candidates(c: &Clients, need_tools: bool) -> Result<Vec<String>> {
     let mut out = Vec::new();
     if let Some(g) = &c.gemini {
         match model_candidates(g) {

@@ -7,7 +7,8 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `cached`, `chat_candidates`, `client`, `clients`, `compile_candidates`, `list_models_with`, `model_candidates`, `openrouter_client`
+// These functions are ignored because they are not marked as `pub`: `cached`, `client`, `compile_candidates`, `list_models_with`, `model_candidates`, `openrouter_client`
+// These functions are ignored (category: IgnoreBecauseExplicitAttribute): `chat_candidates`, `clients`
 
 Future<AppSettings> getSettings() =>
     RustLib.instance.api.crateApiSettingsGetSettings();

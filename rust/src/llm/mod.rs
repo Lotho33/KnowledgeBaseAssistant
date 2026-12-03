@@ -221,7 +221,10 @@ pub fn generate_with_tools(
                     total.output_tokens += out.usage.output_tokens;
                     if out.calls.is_empty() {
                         if out.text.trim().is_empty() {
-                            anyhow::bail!("il modello non ha prodotto alcuna risposta");
+                            // Risposta vuota (succede ad alcuni modelli dopo molte
+                            // consultazioni): si prova il modello successivo.
+                            last_err = Some(anyhow::anyhow!("il modello non ha prodotto alcuna risposta"));
+                            break;
                         }
                         return Ok((model.clone(), total));
                     }
