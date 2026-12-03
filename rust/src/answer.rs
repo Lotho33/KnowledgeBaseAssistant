@@ -45,7 +45,10 @@ regolamento) e dichiaralo nella risposta («Nei documenti si chiama …»).
 8. Se la domanda chiede come fare un'operazione in un programma o gestionale e i documenti \
 riportano solo la regola, dai la regola e di' chiaramente che i passaggi nel programma non \
 sono descritti nei documenti.
-9. Rispondi in italiano, salvo che l'utente scriva in un'altra lingua. Sii conciso.";
+9. Quando un paragrafo rimanda a un altro («v. 4.2.1», «vedi cap. 12», «par. 8.0»), \
+leggi anche quello: spesso contiene condizioni, eccezioni, importi o scadenze che \
+completano la risposta. Se è pertinente, includilo e cita entrambi.
+10. Rispondi in italiano, salvo che l'utente scriva in un'altra lingua. Sii conciso.";
 
 pub struct Prepared {
     pub system: String,
@@ -123,23 +126,67 @@ fn wrap_doc(id: i64, title: &str, filename: &str, body: &str) -> String {
 const SEARCH_EXTRA_TOKENS: i64 = 8_000;
 
 /// Sezioni più pertinenti alla domanda (fra i documenti accettati da `keep`),
-/// fino a `room` token.
-fn excerpts(store: &Store, question: &str, room: i64, keep: impl Fn(i64) -> bool) -> Result<String> {
+/// fino a `room` token; poi, nello spazio riservato, i paragrafi che quelle
+/// sezioni richiamano («v. 4.2.1») e che non sono già nel contesto
+/// (`in_context`: documenti presenti per intero).
+fn excerpts(
+    store: &Store,
+    question: &str,
+    room: i64,
+    keep: impl Fn(i64) -> bool,
+    in_context: impl Fn(i64) -> bool,
+) -> Result<String> {
     let docs = store.list_documents()?;
+    let filename = |id: i64| docs.iter().find(|d| d.id == id).map(|d| d.filename.clone()).unwrap_or_default();
     let mut out = String::new();
     let mut used = 0;
+    let first_room = room * 3 / 4;
+    let mut chosen: Vec<(i64, String)> = Vec::new();
     for (doc_id, path, page, text) in store.search_sections(question, 300)? {
         if !keep(doc_id) {
             continue;
         }
         let t = estimate_tokens(&text) + 30;
-        if used + t > room {
+        if used + t > first_room {
             continue;
         }
         used += t;
-        let filename = docs.iter().find(|d| d.id == doc_id).map(|d| d.filename.as_str()).unwrap_or("");
         let page_marker = page.map(|p| format!("<!-- p:{p} -->\n")).unwrap_or_default();
-        out.push_str(&wrap_doc(doc_id, &path, filename, &format!("{page_marker}{text}")));
+        out.push_str(&wrap_doc(doc_id, &path, &filename(doc_id), &format!("{page_marker}{text}")));
+        chosen.push((doc_id, text));
+    }
+    if chosen.is_empty() {
+        return Ok(out);
+    }
+    // Paragrafi richiamati dagli estratti.
+    let graph = crate::links::Graph::build(store)?;
+    let mut added: Vec<(i64, String)> = Vec::new();
+    for (doc_id, text) in &chosen {
+        for r in graph.detect(*doc_id, text) {
+            if in_context(r.to_doc) || added.contains(&(r.to_doc, r.to_number.clone())) {
+                continue;
+            }
+            let Some((body, page)) = graph.section_text(r.to_doc, &r.to_number, 6_000) else { continue };
+            // Già incluso fra gli estratti?
+            let head: String = body.chars().take(80).collect();
+            if chosen.iter().any(|(d, t)| *d == r.to_doc && t.contains(&head)) {
+                continue;
+            }
+            let t = estimate_tokens(&body) + 40;
+            if used + t > room {
+                continue;
+            }
+            used += t;
+            added.push((r.to_doc, r.to_number.clone()));
+            let title = format!(
+                "{} > §{} (paragrafo richiamato dal testo: «v. {}»)",
+                graph.title(r.to_doc).unwrap_or(""),
+                r.to_number,
+                r.to_number
+            );
+            let page_marker = page.map(|p| format!("<!-- p:{p} -->\n")).unwrap_or_default();
+            out.push_str(&wrap_doc(r.to_doc, &title, &filename(r.to_doc), &format!("{page_marker}{body}")));
+        }
     }
     Ok(out)
 }
@@ -204,7 +251,13 @@ pub fn prepare(store: &Store, instructions: Option<&str>, question: &str, budget
         // Documenti non fissati: solo gli estratti pertinenti alla domanda.
         let pinned_ids: Vec<i64> = pinned.iter().map(|d| d.0).collect();
         let room = (budget - estimate_tokens(&system)).min(SEARCH_EXTRA_TOKENS);
-        let extra = excerpts(store, question, room, |id| !pinned_ids.contains(&id) && !in_archive.contains(&id))?;
+        let extra = excerpts(
+            store,
+            question,
+            room,
+            |id| !pinned_ids.contains(&id) && !in_archive.contains(&id),
+            |id| pinned_ids.contains(&id),
+        )?;
         if !extra.is_empty() {
             system.push_str(
                 "# Estratti da documenti consultabili su ricerca\n\n\
@@ -222,7 +275,7 @@ pub fn prepare(store: &Store, instructions: Option<&str>, question: &str, budget
          estratti più pertinenti alla domanda. Se mancano informazioni, dillo.)\n\n",
     );
     let room = budget - base_tokens;
-    system.push_str(&excerpts(store, question, room, |id| !in_archive.contains(&id))?);
+    system.push_str(&excerpts(store, question, room, |id| !in_archive.contains(&id), |_| false)?);
     let context_tokens = estimate_tokens(&system);
     Ok(Prepared { system, mode: "ricerca", context_tokens, tools })
 }
@@ -276,5 +329,21 @@ mod tests {
         assert_eq!(p.mode, "ricerca");
         assert!(p.system.contains("entro 7 giorni"));
         assert!(!p.system.contains(&"Testo di riempimento sulle consegne. ".repeat(50)));
+    }
+
+    #[test]
+    fn search_mode_brings_referenced_paragraphs() {
+        let mut md = String::from(
+            "<!-- p:1 -->\n## 1.0 RESI\n\n**1.1** I resi vanno registrati entro 7 giorni (v. 3.2).\n\n",
+        );
+        md.push_str("<!-- p:2 -->\n## 2.0 ALTRO\n\n");
+        md.push_str(&"Testo di riempimento sulle consegne. ".repeat(400));
+        md.push_str("\n\n<!-- p:3 -->\n## 3.0 PENALI\n\n**3.2** Oltre il termine si applica una penale di 15 euro.\n");
+        let (_d, s) = store_with_doc(&md);
+        let p = prepare(&s, None, "Come registro i resi?", 2_500).unwrap();
+        assert_eq!(p.mode, "ricerca");
+        assert!(p.system.contains("entro 7 giorni"));
+        assert!(p.system.contains("penale di 15 euro"), "{}", p.system);
+        assert!(p.system.contains("§3.2 (paragrafo richiamato"));
     }
 }

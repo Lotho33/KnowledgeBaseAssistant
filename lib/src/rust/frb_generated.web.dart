@@ -48,6 +48,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
+
+  @protected
   OpenRouterStatus dco_decode_box_autoadd_open_router_status(dynamic raw);
 
   @protected
@@ -87,6 +90,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<RelatedDocument> dco_decode_list_related_document(dynamic raw);
+
+  @protected
   List<WorkspaceInfo> dco_decode_list_workspace_info(dynamic raw);
 
   @protected
@@ -102,7 +108,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
+  PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
+
+  @protected
   OpenRouterStatus? dco_decode_opt_box_autoadd_open_router_status(dynamic raw);
+
+  @protected
+  RelatedDocument dco_decode_related_document(dynamic raw);
 
   @protected
   SyncReport dco_decode_sync_report(dynamic raw);
@@ -135,6 +147,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   bool sse_decode_bool(SseDeserializer deserializer);
+
+  @protected
+  PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
   OpenRouterStatus sse_decode_box_autoadd_open_router_status(
@@ -180,6 +195,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  List<RelatedDocument> sse_decode_list_related_document(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<WorkspaceInfo> sse_decode_list_workspace_info(
     SseDeserializer deserializer,
   );
@@ -197,9 +217,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
+  PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
   OpenRouterStatus? sse_decode_opt_box_autoadd_open_router_status(
     SseDeserializer deserializer,
   );
+
+  @protected
+  RelatedDocument sse_decode_related_document(SseDeserializer deserializer);
 
   @protected
   SyncReport sse_decode_sync_report(SseDeserializer deserializer);
@@ -239,6 +265,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_i_64(
+    PlatformInt64 self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_open_router_status(
@@ -298,6 +330,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_related_document(
+    List<RelatedDocument> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_workspace_info(
     List<WorkspaceInfo> self,
     SseSerializer serializer,
@@ -319,8 +357,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_i_64(
+    PlatformInt64? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_open_router_status(
     OpenRouterStatus? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_related_document(
+    RelatedDocument self,
     SseSerializer serializer,
   );
 

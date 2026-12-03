@@ -1,18 +1,22 @@
 /// Citazioni nelle risposte: `[D3 p.12]`, `[D3 §19.1.2]`, `[D3 p.12; D5 p.2]`.
 ///
-/// Vengono trasformate in link Markdown `kba://doc/<id>?p=<pagina>` così che
-/// un clic apra il documento alla pagina citata.
+/// Vengono trasformate in link Markdown `kba://doc/<id>?p=<pagina>&s=<paragrafo>`
+/// così che un clic apra il documento alla pagina o al paragrafo citato.
 library;
 
 class Citation {
-  Citation(this.documentId, this.page);
+  Citation(this.documentId, this.page, [this.section]);
   final int documentId;
   final int? page;
+
+  /// Numero di paragrafo (es. "4.2.1"), se citato.
+  final String? section;
 }
 
 final _group = RegExp(r'\[(D\d+[^\[\]]*)\](?!\()');
 final _part = RegExp(r'D(\d+)([^;]*)');
 final _pageRe = RegExp(r'p(?:ag)?\.?\s*(\d+)');
+final _sectionRe = RegExp(r'§\s*(\d+(?:\.\d+)*)');
 
 String linkCitations(String markdown) {
   return markdown.replaceAllMapped(_group, (g) {
@@ -21,7 +25,12 @@ String linkCitations(String markdown) {
     for (final m in _part.allMatches(inner)) {
       final label = m.group(0)!.trim().replaceAll(RegExp(r',$'), '');
       final page = _pageRe.firstMatch(m.group(2) ?? '')?.group(1);
-      final href = 'kba://doc/${m.group(1)}${page != null ? '?p=$page' : ''}';
+      final section = _sectionRe.firstMatch(m.group(2) ?? '')?.group(1);
+      final query = [
+        if (page != null) 'p=$page',
+        if (section != null) 's=$section',
+      ].join('&');
+      final href = 'kba://doc/${m.group(1)}${query.isEmpty ? '' : '?$query'}';
       parts.add('[$label]($href)');
     }
     return parts.isEmpty ? g.group(0)! : parts.join(' ');
@@ -35,5 +44,9 @@ Citation? parseCitationLink(String? href) {
     uri.pathSegments.isNotEmpty ? uri.pathSegments.last : uri.host,
   );
   if (id == null) return null;
-  return Citation(id, int.tryParse(uri.queryParameters['p'] ?? ''));
+  return Citation(
+    id,
+    int.tryParse(uri.queryParameters['p'] ?? ''),
+    uri.queryParameters['s'],
+  );
 }

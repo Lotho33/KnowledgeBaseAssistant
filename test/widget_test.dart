@@ -14,8 +14,24 @@ void main() {
     test('paragrafo senza pagina', () {
       expect(
         linkCitations('Vedi [D3 §19.1.2]'),
-        'Vedi [D3 §19.1.2](kba://doc/3)',
+        'Vedi [D3 §19.1.2](kba://doc/3?s=19.1.2)',
       );
+    });
+
+    test('pagina e paragrafo, e riga dell\'archivio', () {
+      expect(
+        linkCitations('[D5 p.9 §4.2.1] e [D8 p.1 riga 12]'),
+        '[D5 p.9 §4.2.1](kba://doc/5?p=9&s=4.2.1) '
+        'e [D8 p.1 riga 12](kba://doc/8?p=1)',
+      );
+    });
+
+    test('link dei rimandi dell\'anteprima', () {
+      final c = parseCitationLink('kba://doc/5?p=9&s=4.2.1')!;
+      expect(c.documentId, 5);
+      expect(c.page, 9);
+      expect(c.section, '4.2.1');
+      expect(parseCitationLink('https://example.com'), isNull);
     });
 
     test('più fonti nello stesso gruppo', () {

@@ -1580,6 +1580,7 @@ dependencies = [
  "keyring",
  "pdfium-render",
  "quick-xml",
+ "regex",
  "reqwest",
  "rusqlite",
  "serde",

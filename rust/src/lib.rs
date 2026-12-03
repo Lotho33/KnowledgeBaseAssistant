@@ -12,6 +12,7 @@ pub mod compile;
 pub mod api;
 mod frb_generated;
 pub mod ingest;
+pub mod links;
 pub mod llm;
 pub mod memory;
 pub mod secrets;

@@ -276,6 +276,48 @@ pub fn document_markdown(workspace: String, id: i64) -> Result<String> {
     workspace::open_store(&workspace)?.document_markdown(id)
 }
 
+/// Markdown per l'anteprima, con i rimandi cliccabili («v. 4.2.1» →
+/// `kba://doc/<id>?p=<pagina>&s=<paragrafo>`) e le righe «Citato da».
+pub fn document_markdown_linked(workspace: String, id: i64) -> Result<String> {
+    let store = workspace::open_store(&workspace)?;
+    let graph = crate::links::Graph::build(&store)?;
+    match graph.linkify(id) {
+        Some(md) => Ok(md),
+        None => store.document_markdown(id),
+    }
+}
+
+pub struct RelatedDocument {
+    pub id: i64,
+    pub title: String,
+    /// Questo documento rimanda all'altro (o lo nomina).
+    pub outgoing: bool,
+    /// L'altro documento rimanda a questo.
+    pub incoming: bool,
+}
+
+/// Documenti collegati («Vedi anche» / «Citato da»).
+pub fn related_documents(workspace: String, id: i64) -> Result<Vec<RelatedDocument>> {
+    let store = workspace::open_store(&workspace)?;
+    let graph = crate::links::Graph::build(&store)?;
+    let docs = store.list_documents()?;
+    Ok(graph
+        .related_to(id)
+        .into_iter()
+        .filter_map(|(other, outgoing, incoming)| {
+            let d = docs.iter().find(|d| d.id == other)?;
+            Some(RelatedDocument { id: other, title: d.title.clone(), outgoing, incoming })
+        })
+        .collect())
+}
+
+/// Pagina in cui inizia il paragrafo `number` (es. "4.2.1") di un documento.
+pub fn section_page(workspace: String, id: i64, number: String) -> Result<Option<i64>> {
+    let store = workspace::open_store(&workspace)?;
+    let graph = crate::links::Graph::build(&store)?;
+    Ok(graph.anchor(id, number.trim()).and_then(|a| a.page))
+}
+
 /// Percorso assoluto dell'originale, per aprirlo con il visualizzatore di sistema.
 pub fn document_original_path(workspace: String, id: i64) -> Result<String> {
     let store = workspace::open_store(&workspace)?;

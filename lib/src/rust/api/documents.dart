@@ -43,6 +43,36 @@ Future<String> documentMarkdown({
   id: id,
 );
 
+/// Markdown per l'anteprima, con i rimandi cliccabili («v. 4.2.1» →
+/// `kba://doc/<id>?p=<pagina>&s=<paragrafo>`) e le righe «Citato da».
+Future<String> documentMarkdownLinked({
+  required String workspace,
+  required PlatformInt64 id,
+}) => RustLib.instance.api.crateApiDocumentsDocumentMarkdownLinked(
+  workspace: workspace,
+  id: id,
+);
+
+/// Documenti collegati («Vedi anche» / «Citato da»).
+Future<List<RelatedDocument>> relatedDocuments({
+  required String workspace,
+  required PlatformInt64 id,
+}) => RustLib.instance.api.crateApiDocumentsRelatedDocuments(
+  workspace: workspace,
+  id: id,
+);
+
+/// Pagina in cui inizia il paragrafo `number` (es. "4.2.1") di un documento.
+Future<PlatformInt64?> sectionPage({
+  required String workspace,
+  required PlatformInt64 id,
+  required String number,
+}) => RustLib.instance.api.crateApiDocumentsSectionPage(
+  workspace: workspace,
+  id: id,
+  number: number,
+);
+
 /// Percorso assoluto dell'originale, per aprirlo con il visualizzatore di sistema.
 Future<String> documentOriginalPath({
   required String workspace,
@@ -175,6 +205,38 @@ class DocumentInfo {
           compileTotal == other.compileTotal &&
           compileNote == other.compileNote &&
           summary == other.summary;
+}
+
+class RelatedDocument {
+  final PlatformInt64 id;
+  final String title;
+
+  /// Questo documento rimanda all'altro (o lo nomina).
+  final bool outgoing;
+
+  /// L'altro documento rimanda a questo.
+  final bool incoming;
+
+  const RelatedDocument({
+    required this.id,
+    required this.title,
+    required this.outgoing,
+    required this.incoming,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^ title.hashCode ^ outgoing.hashCode ^ incoming.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RelatedDocument &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          title == other.title &&
+          outgoing == other.outgoing &&
+          incoming == other.incoming;
 }
 
 class SyncReport {

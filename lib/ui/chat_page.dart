@@ -565,7 +565,12 @@ class _ChatPageState extends State<ChatPage> {
                       onTapLink: (text, href, title) {
                         final ct = parseCitationLink(href);
                         if (ct != null) {
-                          openDocument(context, ct.documentId, page: ct.page);
+                          openDocument(
+                            context,
+                            ct.documentId,
+                            page: ct.page,
+                            section: ct.section,
+                          );
                         }
                       },
                     ),

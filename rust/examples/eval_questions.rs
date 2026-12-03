@@ -3,6 +3,12 @@
 //!
 //!     cargo run --example eval_questions -- <cartella_dati> <workspace> <file_chiave> <file_domande> <output.md> [modello]
 //!
+//! Ogni riga del file domande: `domanda || atteso1 ; atteso2`, dove ogni
+//! atteso è un testo che deve comparire nella risposta (senza distinzione di
+//! maiuscole; alternative separate da `|`, es. `34,90|34.9`). Le righe che
+//! iniziano con `#` sono commenti. `KBA_BUDGET` cambia il budget di contesto
+//! (es. 25000 per provare la modalità ricerca).
+//!
 //! La chiave viene letta da file e non viene mai stampata.
 
 use std::fmt::Write as _;
@@ -34,10 +40,19 @@ fn main() -> anyhow::Result<()> {
     let model = models[0].clone();
     let instructions = store.get_setting("instructions")?;
     let mut report = format!("# Valutazione — {model}\n\n");
-    let qs: Vec<String> = std::fs::read_to_string(questions)?
-        .lines().filter(|l| !l.trim().is_empty()).map(str::to_string).collect();
-    for (i, q) in qs.iter().enumerate() {
-        let p = answer::prepare(&store, instructions.as_deref(), q, workspace::DEFAULT_CONTEXT_BUDGET)?;
+    let budget: i64 = std::env::var("KBA_BUDGET").ok().and_then(|b| b.parse().ok()).unwrap_or(workspace::DEFAULT_CONTEXT_BUDGET);
+    let lines: Vec<String> = std::fs::read_to_string(questions)?
+        .lines().filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#')).map(str::to_string).collect();
+    let qs: Vec<(String, Vec<String>)> = lines
+        .iter()
+        .map(|l| match l.split_once("||") {
+            Some((q, e)) => (q.trim().to_string(), e.split(';').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()),
+            None => (l.trim().to_string(), vec![]),
+        })
+        .collect();
+    let (mut passed, mut checked) = (0, 0);
+    for (i, (q, expected)) in qs.iter().enumerate() {
+        let p = answer::prepare(&store, instructions.as_deref(), q, budget)?;
         let t0 = Instant::now();
         let mut text = String::new();
         let mut calls = Vec::new();
@@ -64,6 +79,23 @@ fn main() -> anyhow::Result<()> {
             Ok((m, u)) => format!("{} · {secs:.1}s · in {} (cache {}) · out {}", llm::display_name(m), u.prompt_tokens, u.cached_tokens, u.output_tokens),
             Err(e) => format!("ERRORE: {e:#}"),
         };
+        let lower = text.to_lowercase();
+        let missing: Vec<&String> = expected
+            .iter()
+            .filter(|e| !e.split('|').any(|alt| lower.contains(&alt.trim().to_lowercase())))
+            .collect();
+        let verdict = if expected.is_empty() {
+            String::new()
+        } else {
+            checked += 1;
+            if missing.is_empty() && res.is_ok() {
+                passed += 1;
+                " · ✅ OK".to_string()
+            } else {
+                format!(" · ❌ NO (manca: {})", missing.iter().map(|m| m.as_str()).collect::<Vec<_>>().join("; "))
+            }
+        };
+        let meta = format!("{meta}{verdict}");
         println!("[{}/{}] {q} → {meta}", i + 1, qs.len());
         let _ = write!(
             report,
@@ -73,10 +105,11 @@ fn main() -> anyhow::Result<()> {
             p.context_tokens,
             calls.iter().map(|c| format!("> {c}\n")).collect::<String>() + if calls.is_empty() { "" } else { "\n" }
         );
-        std::fs::write(out, &report)?;
+        std::fs::write(out, format!("{report}\n**Esito: {passed}/{checked} superate**\n"))?;
         if i + 1 < qs.len() {
             std::thread::sleep(Duration::from_secs(5));
         }
     }
+    println!("Esito: {passed}/{checked} superate");
     Ok(())
 }
