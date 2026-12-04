@@ -9,6 +9,7 @@ import '../app_state.dart';
 import '../src/rust/api/chat.dart' as chat_api;
 import '../theme.dart';
 import 'citations.dart';
+import 'cited_figures.dart';
 import 'document_viewer.dart';
 import 'widgets.dart';
 
@@ -573,6 +574,12 @@ class _ChatPageState extends State<ChatPage> {
                           );
                         }
                       },
+                    ),
+                  // Figure delle pagine citate, a risposta completa.
+                  if (m.meta.isNotEmpty && !error && m.content.isNotEmpty)
+                    CitedFigures(
+                      workspace: context.read<AppState>().workspaceId!,
+                      answer: m.content,
                     ),
                   if (m.meta.isNotEmpty) ...[
                     const SizedBox(height: 10),

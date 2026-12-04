@@ -318,6 +318,21 @@ pub fn section_page(workspace: String, id: i64, number: String) -> Result<Option
     Ok(graph.anchor(id, number.trim()).and_then(|a| a.page))
 }
 
+/// Figure (schermate, schemi, foto) di una pagina di un PDF, in JPEG larghi
+/// al più 1000 pixel: si mostrano sotto le risposte che citano la pagina.
+/// Vuoto per i documenti che non sono PDF o per le pagine senza figure.
+pub fn page_figures(workspace: String, id: i64, page: i64) -> Result<Vec<Vec<u8>>> {
+    let store = workspace::open_store(&workspace)?;
+    let Some(doc) = store.list_documents()?.into_iter().find(|d| d.id == id) else {
+        return Ok(vec![]);
+    };
+    if doc.kind != "pdf" || page < 1 || page > doc.page_count {
+        return Ok(vec![]);
+    }
+    let path = store.dir.join(&doc.original_path);
+    crate::ingest::pdf::page_figures(&path, page as usize, 1000, 3)
+}
+
 /// Percorso assoluto dell'originale, per aprirlo con il visualizzatore di sistema.
 pub fn document_original_path(workspace: String, id: i64) -> Result<String> {
     let store = workspace::open_store(&workspace)?;

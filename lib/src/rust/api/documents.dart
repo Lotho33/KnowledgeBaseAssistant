@@ -73,6 +73,19 @@ Future<PlatformInt64?> sectionPage({
   number: number,
 );
 
+/// Figure (schermate, schemi, foto) di una pagina di un PDF, in JPEG larghi
+/// al più 1000 pixel: si mostrano sotto le risposte che citano la pagina.
+/// Vuoto per i documenti che non sono PDF o per le pagine senza figure.
+Future<List<Uint8List>> pageFigures({
+  required String workspace,
+  required PlatformInt64 id,
+  required PlatformInt64 page,
+}) => RustLib.instance.api.crateApiDocumentsPageFigures(
+  workspace: workspace,
+  id: id,
+  page: page,
+);
+
 /// Percorso assoluto dell'originale, per aprirlo con il visualizzatore di sistema.
 Future<String> documentOriginalPath({
   required String workspace,
