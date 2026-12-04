@@ -95,3 +95,112 @@ String kindLabel(String kind) => switch (kind) {
   'md' || 'markdown' => 'Markdown',
   _ => 'Testo',
 };
+
+/// Scelta fra poche opzioni che si adatta alla larghezza: pulsanti
+/// segmentati quando c'è spazio, elenco verticale quando la finestra è
+/// stretta (i segmenti con etichette lunghe altrimenti escono dallo schermo).
+class AdaptiveChoice<T> extends StatelessWidget {
+  const AdaptiveChoice({
+    super.key,
+    required this.options,
+    required this.selected,
+    required this.onChanged,
+    this.minWideWidth = 560,
+  });
+
+  /// Valore, etichetta e icona facoltativa di ogni opzione.
+  final List<(T, String, IconData?)> options;
+  final T selected;
+  final ValueChanged<T> onChanged;
+
+  /// Larghezza sotto la quale si passa all'elenco verticale.
+  final double minWideWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, box) {
+        if (box.maxWidth >= minWideWidth) {
+          return SegmentedButton<T>(
+            segments: [
+              for (final (v, label, icon) in options)
+                ButtonSegment(
+                  value: v,
+                  label: Text(label),
+                  icon: icon == null ? null : Icon(icon),
+                ),
+            ],
+            selected: {selected},
+            showSelectedIcon: false,
+            onSelectionChanged: (s) => onChanged(s.first),
+          );
+        }
+        return RadioGroup<T>(
+          groupValue: selected,
+          onChanged: (v) {
+            if (v != null) onChanged(v);
+          },
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final (v, label, icon) in options)
+                RadioListTile<T>(
+                  value: v,
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(label),
+                  secondary: icon == null ? null : Icon(icon, size: 20),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Campo e pulsanti affiancati quando c'è spazio, uno sotto l'altro quando
+/// la finestra è stretta.
+class FieldWithActions extends StatelessWidget {
+  const FieldWithActions({
+    super.key,
+    required this.field,
+    required this.actions,
+    this.fieldWidth,
+    this.minWideWidth = 520,
+  });
+
+  final Widget field;
+  final List<Widget> actions;
+
+  /// Larghezza fissa del campo quando affiancato (null = tutto lo spazio).
+  final double? fieldWidth;
+  final double minWideWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, box) {
+        if (box.maxWidth >= minWideWidth) {
+          return Row(
+            children: [
+              if (fieldWidth == null)
+                Expanded(child: field)
+              else
+                SizedBox(width: fieldWidth, child: field),
+              for (final a in actions) ...[const SizedBox(width: 8), a],
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            field,
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 8, children: actions),
+          ],
+        );
+      },
+    );
+  }
+}

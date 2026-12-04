@@ -106,35 +106,28 @@ class _SettingsPageState extends State<SettingsPage> {
     final state = context.watch<AppState>();
     final s = state.settings;
     final theme = Theme.of(context);
+    final narrow = MediaQuery.sizeOf(context).width < 700;
     return ListView(
-      padding: const EdgeInsets.all(24),
+      padding: EdgeInsets.all(narrow ? 12 : 24),
       children: [
         Text('Impostazioni', style: theme.textTheme.headlineSmall),
         const SizedBox(height: 24),
         _section(context, 'Aspetto', icon: Icons.palette_outlined, [
           const Text('Tema dell\'interfaccia.'),
           const SizedBox(height: 12),
-          SegmentedButton<ThemeMode>(
-            segments: const [
-              ButtonSegment(
-                value: ThemeMode.dark,
-                icon: Icon(Icons.dark_mode_outlined),
-                label: Text('Scuro'),
-              ),
-              ButtonSegment(
-                value: ThemeMode.light,
-                icon: Icon(Icons.light_mode_outlined),
-                label: Text('Chiaro'),
-              ),
-              ButtonSegment(
-                value: ThemeMode.system,
-                icon: Icon(Icons.brightness_auto_outlined),
-                label: Text('Come il sistema'),
+          AdaptiveChoice<ThemeMode>(
+            minWideWidth: 420,
+            options: const [
+              (ThemeMode.dark, 'Scuro', Icons.dark_mode_outlined),
+              (ThemeMode.light, 'Chiaro', Icons.light_mode_outlined),
+              (
+                ThemeMode.system,
+                'Come il sistema',
+                Icons.brightness_auto_outlined,
               ),
             ],
-            selected: {state.themeMode},
-            showSelectedIcon: false,
-            onSelectionChanged: (v) => state.setThemeMode(v.first),
+            selected: state.themeMode,
+            onChanged: state.setThemeMode,
           ),
         ]),
         _section(
@@ -175,22 +168,19 @@ class _SettingsPageState extends State<SettingsPage> {
                         'gratuito).',
             ),
             const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _key,
-                    obscureText: true,
-                    decoration: InputDecoration(
-                      labelText: s?.hasApiKey ?? false
-                          ? 'Sostituisci chiave API'
-                          : 'Chiave API',
-                      border: const OutlineInputBorder(),
-                    ),
-                    onSubmitted: (_) => _saveKey(),
-                  ),
+            FieldWithActions(
+              field: TextField(
+                controller: _key,
+                obscureText: true,
+                decoration: InputDecoration(
+                  labelText: s?.hasApiKey ?? false
+                      ? 'Sostituisci chiave API'
+                      : 'Chiave API',
+                  border: const OutlineInputBorder(),
                 ),
-                const SizedBox(width: 12),
+                onSubmitted: (_) => _saveKey(),
+              ),
+              actions: [
                 FilledButton(
                   onPressed: _busy ? null : _saveKey,
                   child: _busy
@@ -201,8 +191,7 @@ class _SettingsPageState extends State<SettingsPage> {
                         )
                       : const Text('Verifica e salva'),
                 ),
-                if (s?.hasApiKey ?? false) ...[
-                  const SizedBox(width: 8),
+                if (s?.hasApiKey ?? false)
                   TextButton(
                     onPressed: () async {
                       await settings_api.deleteApiKey();
@@ -211,12 +200,12 @@ class _SettingsPageState extends State<SettingsPage> {
                     },
                     child: const Text('Rimuovi'),
                   ),
-                ],
               ],
             ),
             const SizedBox(height: 8),
             Wrap(
               spacing: 8,
+              runSpacing: 8,
               children: [
                 FilledButton.tonalIcon(
                   onPressed: () async {
@@ -316,6 +305,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ],
             Wrap(
               spacing: 8,
+              runSpacing: 8,
               children: [
                 FilledButton.tonalIcon(
                   onPressed: () async {
@@ -367,25 +357,16 @@ class _SettingsPageState extends State<SettingsPage> {
               'lascia le richieste Gemini libere per le domande.',
             ),
             const SizedBox(height: 12),
-            SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(
-                  value: 'gemini',
-                  label: Text('Gemini, poi OpenRouter'),
-                ),
-                ButtonSegment(
-                  value: 'openrouter',
-                  label: Text('OpenRouter, poi Gemini'),
-                ),
-                ButtonSegment(
-                  value: 'openrouter_only',
-                  label: Text('Solo OpenRouter'),
-                ),
+            AdaptiveChoice<String>(
+              minWideWidth: 640,
+              options: const [
+                ('gemini', 'Gemini, poi OpenRouter', null),
+                ('openrouter', 'OpenRouter, poi Gemini', null),
+                ('openrouter_only', 'Solo OpenRouter', null),
               ],
-              selected: {s?.compileProvider ?? 'gemini'},
-              showSelectedIcon: false,
-              onSelectionChanged: (v) async {
-                await settings_api.setCompileProvider(provider: v.first);
+              selected: s?.compileProvider ?? 'gemini',
+              onChanged: (v) async {
+                await settings_api.setCompileProvider(provider: v);
                 await state.refreshSettings();
               },
             ),
@@ -475,18 +456,23 @@ class _SettingsPageState extends State<SettingsPage> {
             'pertinenti. Con il piano gratuito un valore più basso aiuta a '
             'restare nelle quote.',
           ),
+          const SizedBox(height: 4),
+          Text(
+            'Il limite si adatta da solo al modello: con OpenRouter si usano '
+            'al massimo ~35.000 token (risposte in decine di secondi invece '
+            'che in minuti), con Gemini il valore impostato qui.',
+            style: theme.textTheme.bodySmall,
+          ),
           const SizedBox(height: 8),
-          Row(
-            children: [
-              SizedBox(
-                width: 200,
-                child: TextField(
-                  controller: _budget,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Token massimi'),
-                ),
-              ),
-              const SizedBox(width: 12),
+          FieldWithActions(
+            fieldWidth: 200,
+            minWideWidth: 340,
+            field: TextField(
+              controller: _budget,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Token massimi'),
+            ),
+            actions: [
               OutlinedButton(
                 onPressed: () async {
                   final v = int.tryParse(_budget.text.replaceAll('.', ''));
@@ -520,7 +506,9 @@ class _SettingsPageState extends State<SettingsPage> {
               decoration: const InputDecoration(border: OutlineInputBorder()),
             ),
             const SizedBox(height: 8),
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
               children: [
                 OutlinedButton(
                   onPressed: () async {
@@ -532,7 +520,6 @@ class _SettingsPageState extends State<SettingsPage> {
                   },
                   child: const Text('Salva istruzioni'),
                 ),
-                const SizedBox(width: 8),
                 TextButton(
                   onPressed: () => showDialog<void>(
                     context: context,
@@ -540,6 +527,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       title: const Text('Istruzioni di base'),
                       content: SizedBox(
                         width: 640,
+                        height: MediaQuery.sizeOf(ctx).height * 0.7,
                         child: SingleChildScrollView(
                           child: SelectableText(
                             settings_api.defaultInstructions(),
@@ -583,7 +571,9 @@ class _SettingsPageState extends State<SettingsPage> {
           constraints: const BoxConstraints(maxWidth: 900),
           child: Card(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(22, 18, 22, 22),
+              padding: MediaQuery.sizeOf(context).width < 700
+                  ? const EdgeInsets.fromLTRB(14, 14, 14, 16)
+                  : const EdgeInsets.fromLTRB(22, 18, 22, 22),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [

@@ -578,8 +578,17 @@ fn tokens(text: &str) -> (BTreeSet<String>, BTreeSet<String>) {
 }
 
 /// Contenuti del testo estratto che mancano nella versione compilata.
+/// Toglie i numeri di pagina dalle righe di un indice («10.3 Modifica ...... 26»):
+/// la riscrittura li omette giustamente e non vanno contati come dati persi.
+fn strip_toc_page_numbers(text: &str) -> String {
+    static TOC: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = TOC.get_or_init(|| regex::Regex::new(r"(?:[.…]\s?){3,}\s*\d{1,4}\s*$").unwrap());
+    text.lines().map(|l| re.replace(l.trim_end(), "").into_owned()).collect::<Vec<_>>().join("\n")
+}
+
 pub fn verify(local: &str, compiled: &str) -> Check {
-    let (lw, ln) = tokens(local);
+    let local = strip_toc_page_numbers(local);
+    let (lw, ln) = tokens(&local);
     // Pagine quasi senza testo (immagini, scansioni): niente da confrontare.
     if lw.len() < 12 {
         return Check::default();
@@ -796,5 +805,19 @@ mod tests {
         assert!(o.contains("## Foglio: Tariffe"));
         assert!(o.contains("| A | 10 |"));
         assert!(o.contains("Foglio: Tariffe: 4"));
+    }
+
+    #[test]
+    fn index_page_numbers_are_not_missing_data() {
+        let local = "Indice\n- 10.3. Modifica Automezzo.................... 26\n- 11. Hub ............ 27\n\
+                     - 11.1 Lista Centri Smistamento.......... 28\n- 12. Account Email … … … 29\n\
+                     Il manuale descrive tutte le funzioni del gestionale per gli affiliati.";
+        let compiled = "## Indice\n- 10.3 Modifica Automezzo\n- 11 Hub\n- 11.1 Lista Centri Smistamento\n\
+                        - 12 Account Email\n\nIl manuale descrive tutte le funzioni del gestionale per gli affiliati.";
+        let c = verify(local, compiled);
+        assert!(c.missing_numbers.is_empty(), "{:?}", c.missing_numbers);
+        // Un numero vero che manca resta segnalato.
+        let c = verify(&format!("{local}\nLa tolleranza è di 45 minuti."), compiled);
+        assert_eq!(c.missing_numbers, vec!["45".to_string()]);
     }
 }
