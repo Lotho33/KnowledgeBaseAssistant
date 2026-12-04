@@ -16,6 +16,9 @@ pub struct OpenAiCompat {
     base: String,
     key: String,
     http: reqwest::blocking::Client,
+    /// Sforzo di ragionamento richiesto ai modelli che ragionano
+    /// ("low", "medium", "high"); None = quello predefinito del modello.
+    pub reasoning_effort: Option<String>,
 }
 
 /// Richieste gratuite usate/rimaste oggi (UTC) su OpenRouter.
@@ -37,7 +40,12 @@ impl OpenAiCompat {
             .timeout(Duration::from_secs(600))
             .user_agent("KnowledgeBaseAssistant")
             .build()?;
-        Ok(Self { base: base.trim_end_matches('/').to_string(), key: key.trim().to_string(), http })
+        Ok(Self {
+            base: base.trim_end_matches('/').to_string(),
+            key: key.trim().to_string(),
+            http,
+            reasoning_effort: None,
+        })
     }
 
     fn post(&self, path: &str) -> reqwest::blocking::RequestBuilder {
@@ -131,6 +139,9 @@ impl OpenAiCompat {
             "temperature": 0.2,
             "usage": { "include": true },
         });
+        if let Some(effort) = &self.reasoning_effort {
+            body["reasoning"] = json!({ "effort": effort, "exclude": true });
+        }
         if !tools.is_empty() {
             body["tools"] = json!(tools.iter().map(|t| json!({
                 "type": "function",

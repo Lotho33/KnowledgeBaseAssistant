@@ -24,7 +24,12 @@ fn main() -> anyhow::Result<()> {
     // `app` al posto del file chiave: stessi provider e modelli dell'app
     // (portachiavi di sistema, impostazioni «Usa Gemini» comprese).
     let (clients, mut models) = if key_file == "app" {
-        let c = kba_core::api::settings::clients()?;
+        let mut c = kba_core::api::settings::clients()?;
+        // KBA_REASONING=low|medium|high: sforzo di ragionamento su OpenRouter.
+        if let (Some(o), Ok(e)) = (c.openrouter.as_mut(), std::env::var("KBA_REASONING")) {
+            eprintln!("ragionamento OpenRouter: {e}");
+            o.reasoning_effort = Some(e);
+        }
         if let Some(o) = &c.openrouter {
             if let Ok(q) = o.free_quota() {
                 eprintln!("OpenRouter: {} richieste gratuite usate oggi su {}", q.used, q.limit);

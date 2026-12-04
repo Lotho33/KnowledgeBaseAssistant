@@ -30,6 +30,8 @@ use crate::llm::{self, Clients, InlineImage, Turn};
 use crate::store::Store;
 use crate::workspace;
 
+/// Blocchi compilati in parallelo (le richieste al modello sono la parte lenta).
+const PARALLEL_BLOCKS: usize = 3;
 /// Pagine inviate insieme in una richiesta.
 pub const PAGES_PER_BLOCK: i64 = 3;
 /// Larghezza delle immagini delle pagine (pixel).
@@ -331,21 +333,57 @@ fn compile_pdf(store: &Store, clients: &Clients, doc: &crate::store::DocRow) -> 
     let models = crate::api::settings::compile_candidates(clients, true)?;
     let done_blocks: BTreeSet<i64> = store.compiled_blocks(id)?.into_iter().map(|b| b.0).collect();
 
+    // Blocchi ancora da compilare.
+    let mut pending: Vec<(i64, i64)> = Vec::new();
     let mut first = 1;
     while first <= total {
         let last = (first + PAGES_PER_BLOCK - 1).min(total);
         if !done_blocks.contains(&first) {
-            progress(
-                store,
-                id,
-                first - 1,
-                total,
-                &format!("«{}»: pagine {first}–{last} di {total}", doc.title),
-            )?;
-            let block = compile_pdf_block(clients, &models, &path, &doc.title, &toc, &pages, first, last)?;
-            store.save_compiled_block(id, first, last, &block.markdown, block.verified, &block.note, &block.model)?;
+            pending.push((first, last));
         }
         first = last + 1;
+    }
+    // PARALLEL_BLOCKS blocchi alla volta: le pagine si convertono in immagini
+    // qui (pdfium non va usato da più thread), solo le richieste al modello
+    // partono in parallelo; i salvataggi restano su questo thread.
+    for group in pending.chunks(PARALLEL_BLOCKS) {
+        let (a, b) = (group[0].0, group[group.len() - 1].1);
+        progress(store, id, a - 1, total, &format!("«{}»: pagine {a}–{b} di {total}", doc.title))?;
+        let mut inputs = Vec::new();
+        for &(first, last) in group {
+            let numbers: Vec<usize> = (first..=last).map(|n| n as usize).collect();
+            let images: Vec<InlineImage> = ingest::pdf::render_pages_jpeg(&path, &numbers, RENDER_WIDTH)?
+                .into_iter()
+                .map(|data| InlineImage { mime: "image/jpeg".into(), data })
+                .collect();
+            inputs.push((first, last, images));
+        }
+        let results: Vec<(i64, i64, Result<Block>)> = std::thread::scope(|scope| {
+            let handles: Vec<_> = inputs
+                .into_iter()
+                .map(|(first, last, images)| {
+                    let (models, pages, toc, title) = (&models, &pages, &toc, &doc.title);
+                    scope.spawn(move || {
+                        (first, last, compile_pdf_block(clients, models, images, title, toc, pages, first, last))
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().expect("thread di compilazione")).collect()
+        });
+        let mut first_err = None;
+        for (first, last, res) in results {
+            match res {
+                Ok(block) => {
+                    store.save_compiled_block(id, first, last, &block.markdown, block.verified, &block.note, &block.model)?
+                }
+                Err(e) => {
+                    first_err.get_or_insert(e);
+                }
+            }
+        }
+        if let Some(e) = first_err {
+            return Err(e);
+        }
     }
 
     let mut md = String::new();
@@ -371,18 +409,13 @@ struct Block {
 fn compile_pdf_block(
     clients: &Clients,
     models: &[String],
-    path: &std::path::Path,
+    images: Vec<InlineImage>,
     title: &str,
     toc: &str,
     pages: &BTreeMap<i64, String>,
     first: i64,
     last: i64,
 ) -> Result<Block> {
-    let numbers: Vec<usize> = (first..=last).map(|n| n as usize).collect();
-    let images: Vec<InlineImage> = ingest::pdf::render_pages_jpeg(path, &numbers, RENDER_WIDTH)?
-        .into_iter()
-        .map(|data| InlineImage { mime: "image/jpeg".into(), data })
-        .collect();
     let local: String = (first..=last)
         .map(|n| format!("<!-- p:{n} -->\n{}", pages.get(&n).map(String::as_str).unwrap_or("").trim()))
         .collect::<Vec<_>>()
