@@ -6,8 +6,10 @@ import '../app_state.dart';
 import '../src/rust/api/chat.dart' as chat_api;
 import '../src/rust/api/compile.dart' as compile_api;
 import '../src/rust/api/settings.dart' as settings_api;
+import '../src/rust/api/update.dart' as update_api;
 import 'api_key_wizard.dart';
 import 'openrouter_guide.dart';
+import 'update_dialog.dart';
 import 'widgets.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -533,6 +535,44 @@ class _SettingsPageState extends State<SettingsPage> {
                 child: const Text('Mostra istruzioni di base'),
               ),
             ],
+          ),
+        ],
+      ),
+      _section(
+        context,
+        'Versione e aggiornamenti',
+        icon: Icons.system_update_alt_rounded,
+        [
+          Text('Versione installata: ${update_api.appVersion()}'),
+          const SizedBox(height: 4),
+          Text(
+            'All\'avvio l\'app controlla se c\'è una versione nuova e la '
+            'segnala in alto. L\'aggiornamento non tocca documenti, '
+            'conversazioni e impostazioni.',
+            style: theme.textTheme.bodySmall,
+          ),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+              onPressed: () async {
+                try {
+                  final u = await state.checkForUpdate();
+                  if (!context.mounted) return;
+                  if (u == null) {
+                    showMessage(context, 'Hai già l\'ultima versione');
+                  } else {
+                    await showUpdateDialog(context, u);
+                  }
+                } catch (e) {
+                  if (context.mounted) {
+                    showMessage(context, errorText(e), error: true);
+                  }
+                }
+              },
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              label: const Text('Controlla aggiornamenti'),
+            ),
           ),
         ],
       ),

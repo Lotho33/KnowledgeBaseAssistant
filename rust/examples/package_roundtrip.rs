@@ -17,7 +17,7 @@ fn main() -> anyhow::Result<()> {
     std::fs::create_dir_all(std::path::Path::new(&a[3]).join("workspaces"))?;
     workspace::set_data_dir(std::path::Path::new(&a[3]))?;
     let t = std::time::Instant::now();
-    let id = app::import_workspace(a[2].clone(), String::new())?;
+    let id = app::import_workspace(a[2].clone(), String::new(), false)?;
     let store = workspace::open_store(&id)?;
     let after = store.list_documents()?;
     println!("importata come «{id}» in {:.1}s", t.elapsed().as_secs_f64());

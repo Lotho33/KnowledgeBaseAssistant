@@ -26,3 +26,4 @@ Thumbs.db
 
 # Binari scaricati (scripts/fetch_pdfium.sh)
 /third_party/pdfium/
+/dist/

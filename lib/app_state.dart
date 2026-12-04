@@ -9,6 +9,7 @@ import 'src/rust/api/chat.dart' as chat_api;
 import 'src/rust/api/compile.dart' as compile_api;
 import 'src/rust/api/documents.dart' as doc_api;
 import 'src/rust/api/settings.dart' as settings_api;
+import 'src/rust/api/update.dart' as update_api;
 
 /// Stato condiviso dell'app: workspace corrente, documenti, impostazioni.
 class AppState extends ChangeNotifier {
@@ -21,6 +22,9 @@ class AppState extends ChangeNotifier {
   List<doc_api.DocumentInfo> documents = [];
   chat_api.ContextEstimate? context;
   settings_api.AppSettings? settings;
+
+  /// Versione più recente disponibile (null = aggiornata o non controllato).
+  update_api.UpdateInfo? update;
 
   /// Import in corso: nome del file e posizione nella coda.
   String? importing;
@@ -116,6 +120,15 @@ class AppState extends ChangeNotifier {
     await Future.wait([refreshDocuments(), refreshSettings()]);
     await syncOriginals();
     _startPolling();
+    // In background: senza rete o senza versioni pubblicate non succede nulla.
+    unawaited(checkForUpdate().catchError((_) => null));
+  }
+
+  /// Controlla se c'è una versione più recente; la restituisce.
+  Future<update_api.UpdateInfo?> checkForUpdate() async {
+    update = await update_api.checkForUpdate();
+    notifyListeners();
+    return update;
   }
 
   Future<void> refreshSettings() async {

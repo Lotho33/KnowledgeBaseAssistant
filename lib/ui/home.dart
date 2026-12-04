@@ -10,6 +10,7 @@ import 'documents_page.dart';
 import 'knowledge_map_page.dart';
 import 'settings_page.dart';
 import '../theme.dart';
+import 'update_dialog.dart';
 import 'widgets.dart';
 
 class HomePage extends StatefulWidget {
@@ -159,6 +160,14 @@ class _TopBar extends StatelessWidget {
         children: [
           const _WorkspaceSelector(),
           const Spacer(),
+          if (state.update != null) ...[
+            FilledButton.tonalIcon(
+              onPressed: () => showUpdateDialog(context, state.update!),
+              icon: const Icon(Icons.system_update_alt_rounded, size: 18),
+              label: Text('Aggiornamento ${state.update!.latest}'),
+            ),
+            const SizedBox(width: 8),
+          ],
           if (ctx != null)
             Tooltip(
               message: ctx.fullContext

@@ -14,7 +14,7 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Dipendenze di sistema
         run: |
           sudo apt-get update
@@ -25,8 +25,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+      - run: scripts/fetch_pdfium.sh linux
       - name: Test Rust
         working-directory: rust
+        env:
+          PDFIUM_DYNAMIC_LIB_PATH: ${{ github.workspace }}/third_party/pdfium/linux-x64/lib
         run: cargo test
       - uses: subosito/flutter-action@v2
         with:
@@ -35,12 +38,20 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
+      - name: Versioni coerenti (pubspec, Cargo, tag)
+        shell: bash
+        run: |
+          app=$(grep -m1 '^version:' pubspec.yaml | sed -E 's/version: *([0-9.]+).*/\1/')
+          core=$(grep -m1 '^version' rust/Cargo.toml | sed -E 's/.*"(.*)"/\1/')
+          echo "pubspec $app, Cargo $core"
+          test "$app" = "$core"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then test "v$app" = "$GITHUB_REF_NAME"; fi
 
   linux:
     needs: test
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Dipendenze di sistema
         run: |
           sudo apt-get update
@@ -56,17 +67,20 @@ jobs:
       - run: scripts/fetch_pdfium.sh linux
       - run: flutter build linux --release
       - name: Pacchetto
-        run: tar -czf KnowledgeBaseAssistant-linux-x64.tar.gz -C build/linux/x64/release bundle
-      - uses: actions/upload-artifact@v4
+        run: |
+          v=$(grep -m1 '^version:' pubspec.yaml | sed -E 's/version: *([0-9.]+).*/\1/')
+          mkdir -p dist
+          tar -czf "dist/KnowledgeBaseAssistant-linux-x64-$v.tar.gz" -C build/linux/x64/release bundle
+      - uses: actions/upload-artifact@v7
         with:
-          name: KnowledgeBaseAssistant-linux-x64
-          path: KnowledgeBaseAssistant-linux-x64.tar.gz
+          name: linux
+          path: dist/*
 
   windows:
     needs: test
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -78,10 +92,63 @@ jobs:
       - run: scripts/fetch_pdfium.sh windows
         shell: bash
       - run: flutter build windows --release
-      - name: Pacchetto
+      - name: Runtime di Visual C++ accanto all'eseguibile
         shell: pwsh
-        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath KnowledgeBaseAssistant-windows-x64.zip
-      - uses: actions/upload-artifact@v4
+        run: |
+          # Così l'app parte anche sui PC senza il pacchetto Visual C++.
+          foreach ($dll in 'msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll') {
+            Copy-Item "$env:WINDIR\System32\$dll" build/windows/x64/runner/Release/
+          }
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6"
+            if (-not (Test-Path "$iscc\ISCC.exe")) { choco install innosetup -y --no-progress }
+            "${env:ProgramFiles(x86)}\Inno Setup 6" | Out-File -Append $env:GITHUB_PATH
+          }
+      - name: Installer
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path pubspec.yaml -Pattern '^version:\s*([0-9.]+)').Matches[0].Groups[1].Value
+          iscc /DAppVersion=$v installer\windows\kba.iss
+      - name: Prova dell'installer (installa e controlla i file)
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist\KnowledgeBaseAssistant-Setup-*.exe | Select-Object -First 1
+          $p = Start-Process $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru
+          $p.WaitForExit()
+          # L'installer riapre l'app: la si chiude.
+          Start-Sleep 5; Get-Process KnowledgeBaseAssistant -ErrorAction SilentlyContinue | Stop-Process -Force
+          $dir = "$env:LOCALAPPDATA\Programs\KnowledgeBaseAssistant"
+          foreach ($f in 'KnowledgeBaseAssistant.exe','pdfium.dll','vcruntime140.dll') {
+            if (-not (Test-Path "$dir\$f")) { throw "manca $f dopo l'installazione" }
+          }
+          Write-Host "Installazione verificata in $dir"
+      - uses: actions/upload-artifact@v7
         with:
-          name: KnowledgeBaseAssistant-windows-x64
-          path: KnowledgeBaseAssistant-windows-x64.zip
+          name: windows
+          path: dist/*.exe
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Impronte SHA-256
+        working-directory: dist
+        run: sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Pubblica la release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="docs/novita/${GITHUB_REF_NAME}.md"
+          if [ -f "$notes" ]; then args=(--notes-file "$notes"); else args=(--generate-notes); fi
+          gh release create "$GITHUB_REF_NAME" dist/* --title "KnowledgeBaseAssistant ${GITHUB_REF_NAME#v}" "${args[@]}"

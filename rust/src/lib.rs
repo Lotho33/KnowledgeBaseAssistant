@@ -19,4 +19,5 @@ pub mod memory;
 pub mod package;
 pub mod secrets;
 pub mod store;
+pub mod update;
 pub mod workspace;
