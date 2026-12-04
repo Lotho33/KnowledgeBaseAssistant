@@ -23,7 +23,7 @@ Future<void> showUpdateDialog(
       download: update_api.downloadUpdate,
       install: (path) async {
         await update_api.installUpdate(path: path);
-        // L'installer chiude e riapre l'app: si esce subito.
+        // La nuova versione è già avviata (o l'installer la riavvierà).
         exit(0);
       },
       openPage: (url) => launchUrl(Uri.parse(url)),

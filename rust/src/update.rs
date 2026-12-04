@@ -166,21 +166,94 @@ pub fn download(rel: &Release, asset: &Asset, mut progress: impl FnMut(i64, i64)
     Ok(dest)
 }
 
-/// Avvia l'installer scaricato (solo Windows): installazione silenziosa che
-/// chiude l'app, sostituisce i file e la riapre. I dati non vengono toccati
-/// (stanno nella cartella dei dati dell'utente, non in quella del programma).
-pub fn launch_installer(path: &Path) -> Result<()> {
-    if !cfg!(windows) {
-        bail!("l'installazione automatica è disponibile solo su Windows");
+/// File che `install.sh` lascia nella cartella dell'app installata su Linux:
+/// solo lì l'app si aggiorna da sola (mai nella build di sviluppo).
+pub const LINUX_MARKER: &str = ".kba-installata";
+
+/// Cartella dell'app Linux aggiornabile (quella dell'eseguibile, se è stata
+/// installata con `install.sh` ed è scrivibile).
+pub fn linux_install_dir() -> Option<PathBuf> {
+    if !cfg!(target_os = "linux") {
+        return None;
     }
+    let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    let writable = std::fs::metadata(&dir).map(|m| !m.permissions().readonly()).unwrap_or(false);
+    (dir.join(LINUX_MARKER).is_file() && writable).then_some(dir)
+}
+
+/// L'aggiornamento si può installare dall'app su questo sistema.
+pub fn can_self_install() -> bool {
+    cfg!(windows) || linux_install_dir().is_some()
+}
+
+/// Installa l'aggiornamento scaricato e avvia la nuova versione; poi l'app
+/// deve uscire. Windows: installer silenzioso (chiude, sostituisce e riapre).
+/// Linux: il pacchetto viene estratto accanto e scambiato con la cartella
+/// attuale, poi si avvia il nuovo eseguibile. I dati stanno altrove e non
+/// vengono toccati.
+pub fn install(path: &Path) -> Result<()> {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    if !(name.starts_with("KnowledgeBaseAssistant-Setup") && name.ends_with(".exe")) {
-        bail!("file di installazione non valido");
+    if cfg!(windows) {
+        if !(name.starts_with("KnowledgeBaseAssistant-Setup") && name.ends_with(".exe")) {
+            bail!("file di installazione non valido");
+        }
+        std::process::Command::new(path)
+            .args(["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"])
+            .spawn()
+            .context("impossibile avviare l'installer")?;
+        return Ok(());
     }
-    std::process::Command::new(path)
-        .args(["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"])
+    let dir = linux_install_dir()
+        .ok_or_else(|| anyhow!("l'aggiornamento automatico funziona solo per l'app installata con install.sh"))?;
+    if !(name.contains("linux-x64") && name.ends_with(".tar.gz")) {
+        bail!("pacchetto non valido");
+    }
+    let exe_name = std::env::current_exe()?.file_name().map(|n| n.to_owned()).unwrap_or_else(|| "kba".into());
+    replace_bundle(path, &dir, exe_name.to_str().unwrap_or("kba"))?;
+    std::process::Command::new(dir.join(&exe_name))
         .spawn()
-        .context("impossibile avviare l'installer")?;
+        .context("impossibile avviare la nuova versione")?;
+    Ok(())
+}
+
+/// Estrae `bundle/` dal pacchetto in `<dir>.nuova`, la verifica e la scambia
+/// con `dir` (la vecchia resta in `<dir>.precedente` fino al prossimo
+/// aggiornamento). Su Linux si può rinominare la cartella del programma in
+/// esecuzione.
+pub fn replace_bundle(tarball: &Path, dir: &Path, exe_name: &str) -> Result<()> {
+    let sibling = |suffix: &str| {
+        let mut p = dir.as_os_str().to_owned();
+        p.push(suffix);
+        PathBuf::from(p)
+    };
+    let (new, old) = (sibling(".nuova"), sibling(".precedente"));
+    for d in [&new, &old] {
+        if d.exists() {
+            std::fs::remove_dir_all(d)?;
+        }
+    }
+    let staging = sibling(".estrazione");
+    if staging.exists() {
+        std::fs::remove_dir_all(&staging)?;
+    }
+    std::fs::create_dir_all(&staging)?;
+    let gz = flate2::read::GzDecoder::new(std::fs::File::open(tarball)?);
+    let mut archive = tar::Archive::new(gz);
+    // `unpack` rifiuta i percorsi che escono dalla cartella.
+    archive.unpack(&staging).context("pacchetto illeggibile")?;
+    std::fs::rename(staging.join("bundle"), &new).context("il pacchetto non contiene la cartella bundle")?;
+    let _ = std::fs::remove_dir_all(&staging);
+    if !new.join(exe_name).is_file() || !new.join("data").is_dir() {
+        let _ = std::fs::remove_dir_all(&new);
+        bail!("il pacchetto non contiene l'app");
+    }
+    std::fs::write(new.join(LINUX_MARKER), b"")?;
+    std::fs::rename(dir, &old)?;
+    if let Err(e) = std::fs::rename(&new, dir) {
+        // Ripristina la versione di prima.
+        let _ = std::fs::rename(&old, dir);
+        return Err(e.into());
+    }
     Ok(())
 }
 
@@ -232,6 +305,42 @@ mod tests {
 
     #[test]
     fn refuses_unexpected_installer() {
-        assert!(launch_installer(Path::new("/tmp/altro.exe")).is_err());
+        assert!(install(Path::new("/tmp/altro.exe")).is_err());
+    }
+
+    #[test]
+    fn replaces_linux_bundle_keeping_previous() {
+        let tmp = tempfile::tempdir().unwrap();
+        // Pacchetto con bundle/kba e bundle/data/.
+        let src = tmp.path().join("src/bundle");
+        std::fs::create_dir_all(src.join("data")).unwrap();
+        std::fs::write(src.join("kba"), b"nuova").unwrap();
+        let tarball = tmp.path().join("KnowledgeBaseAssistant-linux-x64-9.9.9.tar.gz");
+        {
+            let gz = flate2::write::GzEncoder::new(std::fs::File::create(&tarball).unwrap(), flate2::Compression::fast());
+            let mut b = tar::Builder::new(gz);
+            b.append_dir_all("bundle", &src).unwrap();
+            b.into_inner().unwrap().finish().unwrap();
+        }
+        let app = tmp.path().join("app");
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::write(app.join("kba"), b"vecchia").unwrap();
+        std::fs::write(app.join(LINUX_MARKER), b"").unwrap();
+
+        replace_bundle(&tarball, &app, "kba").unwrap();
+        assert_eq!(std::fs::read(app.join("kba")).unwrap(), b"nuova");
+        assert!(app.join(LINUX_MARKER).is_file(), "resta aggiornabile");
+        assert_eq!(std::fs::read(tmp.path().join("app.precedente/kba")).unwrap(), b"vecchia");
+
+        // Pacchetto senza l'app: errore e cartella intatta.
+        let bad = tmp.path().join("bad-linux-x64.tar.gz");
+        {
+            let gz = flate2::write::GzEncoder::new(std::fs::File::create(&bad).unwrap(), flate2::Compression::fast());
+            let mut b = tar::Builder::new(gz);
+            b.append_dir_all("bundle/data", src.join("data")).unwrap();
+            b.into_inner().unwrap().finish().unwrap();
+        }
+        assert!(replace_bundle(&bad, &app, "kba").is_err());
+        assert_eq!(std::fs::read(app.join("kba")).unwrap(), b"nuova");
     }
 }

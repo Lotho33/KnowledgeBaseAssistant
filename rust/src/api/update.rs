@@ -56,7 +56,7 @@ pub fn check_for_update() -> Result<Option<UpdateInfo>> {
         page_url: rel.html_url.clone(),
         asset_name: asset.map(|a| a.name.clone()),
         asset_size: asset.map(|a| a.size).unwrap_or(0),
-        can_install: cfg!(windows) && asset.is_some(),
+        can_install: update::can_self_install() && asset.is_some(),
     }))
 }
 
@@ -83,5 +83,5 @@ pub fn download_update(sink: StreamSink<UpdateProgress>) -> Result<()> {
 
 /// Avvia l'installer scaricato; subito dopo l'app deve chiudersi.
 pub fn install_update(path: String) -> Result<()> {
-    update::launch_installer(std::path::Path::new(&path))
+    update::install(std::path::Path::new(&path))
 }
