@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../app_state.dart';
 import '../src/rust/api/app.dart' as app_api;
 import 'api_key_wizard.dart';
+import 'app_icon.dart';
 import 'chat_page.dart';
 import 'documents_page.dart';
 import 'first_run.dart';
@@ -94,7 +95,7 @@ class _HomePageState extends State<HomePage> {
               groupAlignment: -0.85,
               leading: const Padding(
                 padding: EdgeInsets.only(top: 14, bottom: 18),
-                child: _Logo(),
+                child: AppIcon(),
               ),
               destinations: const [
                 NavigationRailDestination(
@@ -132,36 +133,6 @@ class _HomePageState extends State<HomePage> {
           ),
         ],
       ),
-    );
-  }
-}
-
-class _Logo extends StatelessWidget {
-  const _Logo();
-
-  @override
-  Widget build(BuildContext context) {
-    final c = Theme.of(context).colorScheme;
-    return Container(
-      width: 44,
-      height: 44,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [c.primary, Color.lerp(c.primary, c.tertiary, 0.7)!],
-        ),
-        borderRadius: BorderRadius.circular(14),
-        boxShadow: [
-          BoxShadow(
-            color: c.primary.withValues(alpha: 0.35),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Icon(Icons.auto_awesome_rounded, color: c.onPrimary, size: 22),
     );
   }
 }
