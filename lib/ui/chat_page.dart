@@ -56,14 +56,30 @@ class _ChatPageState extends State<ChatPage> {
 
   String get _ws => context.read<AppState>().workspaceId!;
 
+  late final AppState _state = context.read<AppState>();
+
   @override
   void initState() {
     super.initState();
+    _state.addListener(_askPending);
     _loadChats();
+  }
+
+  /// Domanda arrivata dal primo avvio guidato: nuova conversazione.
+  void _askPending() {
+    if (!mounted || _busy) return;
+    final q = _state.takePendingQuestion();
+    if (q == null) return;
+    setState(() {
+      _chatId = null;
+      _messages.clear();
+    });
+    _send(q);
   }
 
   @override
   void dispose() {
+    _state.removeListener(_askPending);
     _sub?.cancel();
     _status.dispose();
     super.dispose();
@@ -71,8 +87,10 @@ class _ChatPageState extends State<ChatPage> {
 
   Future<void> _loadChats() async {
     final chats = await chat_api.listChats(workspace: _ws);
+    if (!mounted) return;
     setState(() => _chats = chats);
     if (_chatId == null && chats.isNotEmpty) await _open(chats.first.id);
+    _askPending();
   }
 
   Future<void> _open(int id) async {

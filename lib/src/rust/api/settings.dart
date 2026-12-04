@@ -10,6 +10,11 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 // These functions are ignored because they are not marked as `pub`: `cached`, `client`, `compile_candidates`, `list_models_with`, `model_candidates`, `openrouter_client`
 // These functions are ignored (category: IgnoreBecauseExplicitAttribute): `answers_start_on_openrouter`, `chat_candidates`, `clients`
 
+/// Modelli selezionabili per le risposte, nell'ordine in cui la scelta
+/// automatica li proverebbe (il primo è quello consigliato).
+Future<List<ModelChoice>> answerModelOptions() =>
+    RustLib.instance.api.crateApiSettingsAnswerModelOptions();
+
 Future<AppSettings> getSettings() =>
     RustLib.instance.api.crateApiSettingsGetSettings();
 
@@ -115,6 +120,35 @@ class AppSettings {
           geminiEnabled == other.geminiEnabled &&
           model == other.model &&
           contextBudget == other.contextBudget;
+}
+
+/// Modello che si può scegliere per le risposte, con un nome comprensibile.
+class ModelChoice {
+  final String id;
+
+  /// Es. "Nemotron 3 Ultra 550B · gratuito".
+  final String label;
+
+  /// Es. "OpenRouter" o "Google Gemini".
+  final String provider;
+
+  const ModelChoice({
+    required this.id,
+    required this.label,
+    required this.provider,
+  });
+
+  @override
+  int get hashCode => id.hashCode ^ label.hashCode ^ provider.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ModelChoice &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          label == other.label &&
+          provider == other.provider;
 }
 
 class ModelOption {

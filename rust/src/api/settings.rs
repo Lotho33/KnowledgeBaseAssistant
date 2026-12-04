@@ -132,10 +132,55 @@ pub fn chat_candidates(c: &Clients, need_tools: bool) -> Result<Vec<String>> {
                 .map(|m| format!("{OPENROUTER_PREFIX}{m}")),
         );
     }
+    // Modello OpenRouter scelto esplicitamente: per primo.
+    if let (Some(_), Some(chosen)) = (&c.openrouter, workspace::load_settings()?.model) {
+        if chosen.starts_with(OPENROUTER_PREFIX) {
+            out.retain(|m| *m != chosen);
+            out.insert(0, chosen);
+        }
+    }
     if out.is_empty() {
         return Err(anyhow!("nessun modello disponibile"));
     }
     Ok(out)
+}
+
+/// Modello che si può scegliere per le risposte, con un nome comprensibile.
+pub struct ModelChoice {
+    pub id: String,
+    /// Es. "Nemotron 3 Ultra 550B · gratuito".
+    pub label: String,
+    /// Es. "OpenRouter" o "Google Gemini".
+    pub provider: String,
+}
+
+/// Modelli selezionabili per le risposte, nell'ordine in cui la scelta
+/// automatica li proverebbe (il primo è quello consigliato).
+pub fn answer_model_options() -> Result<Vec<ModelChoice>> {
+    let c = clients()?;
+    let mut ids = chat_candidates(&c, false)?;
+    // Il modello scelto non deve cambiare l'ordine «consigliato».
+    if let Some(chosen) = workspace::load_settings()?.model {
+        if ids.first() == Some(&chosen) {
+            ids.remove(0);
+            let pos = if chosen.starts_with(OPENROUTER_PREFIX) {
+                ids.iter().position(|m| m.starts_with(OPENROUTER_PREFIX)).unwrap_or(ids.len())
+            } else {
+                0
+            };
+            ids.insert(pos, chosen);
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    Ok(ids
+        .into_iter()
+        .filter(|m| seen.insert(m.clone()))
+        .map(|id| ModelChoice {
+            label: crate::llm::friendly_name(&id),
+            provider: if id.starts_with(OPENROUTER_PREFIX) { "OpenRouter".into() } else { "Google Gemini".into() },
+            id,
+        })
+        .collect())
 }
 
 /// Le risposte partiranno da OpenRouter? (Gemini spento o senza chiave,
@@ -245,12 +290,18 @@ pub fn set_compile_provider(provider: String) -> Result<()> {
 
 /// Modello che verrà usato per primo (quello scelto, o quello automatico).
 pub fn effective_model() -> Result<String> {
-    Ok(crate::llm::display_name(&chat_candidates(&clients()?, false)?[0]))
+    Ok(crate::llm::friendly_name(&chat_candidates(&clients()?, false)?[0]))
 }
 
 /// Catena completa dei modelli che verranno provati, in ordine.
 pub fn fallback_chain() -> Result<Vec<String>> {
-    Ok(chat_candidates(&clients()?, false)?.iter().map(|m| crate::llm::display_name(m)).collect())
+    Ok(chat_candidates(&clients()?, false)?
+        .iter()
+        .map(|m| {
+            let provider = if m.starts_with(OPENROUTER_PREFIX) { "OpenRouter" } else { "Gemini" };
+            format!("{} ({provider})", crate::llm::friendly_name(m))
+        })
+        .collect())
 }
 
 /// Verifica la chiave OpenRouter, la salva e restituisce le richieste gratuite di oggi.

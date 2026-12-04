@@ -99,6 +99,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Uint8List> dco_decode_list_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<ModelChoice> dco_decode_list_model_choice(dynamic raw);
+
+  @protected
   List<ModelOption> dco_decode_list_model_option(dynamic raw);
 
   @protected
@@ -112,6 +115,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MemoryStats dco_decode_memory_stats(dynamic raw);
+
+  @protected
+  ModelChoice dco_decode_model_choice(dynamic raw);
 
   @protected
   ModelOption dco_decode_model_option(dynamic raw);
@@ -232,6 +238,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<ModelChoice> sse_decode_list_model_choice(SseDeserializer deserializer);
+
+  @protected
   List<ModelOption> sse_decode_list_model_option(SseDeserializer deserializer);
 
   @protected
@@ -249,6 +258,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MemoryStats sse_decode_memory_stats(SseDeserializer deserializer);
+
+  @protected
+  ModelChoice sse_decode_model_choice(SseDeserializer deserializer);
 
   @protected
   ModelOption sse_decode_model_option(SseDeserializer deserializer);
@@ -396,6 +408,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_model_choice(
+    List<ModelChoice> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_model_option(
     List<ModelOption> self,
     SseSerializer serializer,
@@ -421,6 +439,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_memory_stats(MemoryStats self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_model_choice(ModelChoice self, SseSerializer serializer);
 
   @protected
   void sse_encode_model_option(ModelOption self, SseSerializer serializer);

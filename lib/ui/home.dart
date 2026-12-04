@@ -7,7 +7,9 @@ import '../src/rust/api/app.dart' as app_api;
 import 'api_key_wizard.dart';
 import 'chat_page.dart';
 import 'documents_page.dart';
+import 'first_run.dart';
 import 'knowledge_map_page.dart';
+import 'openrouter_guide.dart';
 import 'settings_page.dart';
 import '../theme.dart';
 import 'update_dialog.dart';
@@ -26,17 +28,43 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
-    // Al primo avvio guida l'utente: prima la chiave, poi i documenti.
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      final s = context.read<AppState>();
-      if (!s.hasProvider) {
-        final saved = await showApiKeyWizard(context);
-        if (!saved && mounted) setState(() => _index = 3);
-      }
-      if (mounted && s.documents.isEmpty && s.hasProvider) {
-        setState(() => _index = 1);
-      }
-    });
+    // Al primo avvio: knowledge base, servizio e domanda di prova.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _firstRun());
+  }
+
+  Future<void> _firstRun() async {
+    final s = context.read<AppState>();
+    if (s.firstRunDone && s.hasProvider) return;
+    if (s.hasProvider && s.documents.isNotEmpty) {
+      await s.setFirstRunDone();
+      return;
+    }
+    final r = await showDialog<FirstRunResult>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => FirstRunWizard(
+        hasKnowledgeBase: () => s.documents.isNotEmpty,
+        hasService: () => s.hasProvider,
+        importKba: () => importKbaFile(ctx, s, replaceEmpty: true),
+        connectOpenRouter: () => showOpenRouterGuide(ctx),
+        useGemini: () async {
+          final ok = await showApiKeyWizard(ctx);
+          if (ok) await s.refreshSettings();
+          return ok;
+        },
+      ),
+    );
+    await s.setFirstRunDone();
+    if (!mounted) return;
+    final q = r?.question;
+    if (q != null && s.hasProvider) {
+      setState(() => _index = 0);
+      s.askWhenReady(q);
+    } else if (!s.hasProvider) {
+      setState(() => _index = 3);
+    } else if (s.documents.isEmpty) {
+      setState(() => _index = 1);
+    }
   }
 
   @override
@@ -435,23 +463,18 @@ class _WorkspaceSelector extends StatelessWidget {
       case 'export':
         await _export(context, state);
       case 'import':
-        await _import(context, state);
+        await importKbaFile(context, state);
       case 'export_chats':
         await _exportChats(context, state);
     }
   }
-
-  static const _kbaType = XTypeGroup(
-    label: 'Knowledge base',
-    extensions: ['kba'],
-  );
 
   Future<void> _export(BuildContext context, AppState state) async {
     final id = state.workspaceId;
     if (id == null) return;
     final loc = await getSaveLocation(
       suggestedName: app_api.exportFileName(id: id),
-      acceptedTypeGroups: const [_kbaType],
+      acceptedTypeGroups: const [kbaType],
       confirmButtonText: 'Esporta',
     );
     if (loc == null || !context.mounted) return;
@@ -532,54 +555,65 @@ class _WorkspaceSelector extends StatelessWidget {
       if (context.mounted) showMessage(context, errorText(e), error: true);
     }
   }
+}
 
-  Future<void> _import(BuildContext context, AppState state) async {
-    final file = await openFile(acceptedTypeGroups: const [_kbaType]);
-    if (file == null || !context.mounted) return;
-    final app_api.PackageInfo info;
-    try {
-      info = await app_api.inspectPackage(path: file.path);
-    } catch (e) {
-      if (context.mounted) showMessage(context, errorText(e), error: true);
-      return;
-    }
-    if (!context.mounted) return;
-    final name = await promptText(
+const kbaType = XTypeGroup(label: 'Knowledge base', extensions: ['kba']);
+
+/// Importa un file `.kba` come nuova knowledge base; true se importato.
+/// Con [replaceEmpty] (primo avvio) le knowledge base vuote vengono tolte.
+Future<bool> importKbaFile(
+  BuildContext context,
+  AppState state, {
+  bool replaceEmpty = false,
+}) async {
+  final file = await openFile(acceptedTypeGroups: const [kbaType]);
+  if (file == null || !context.mounted) return false;
+  final app_api.PackageInfo info;
+  try {
+    info = await app_api.inspectPackage(path: file.path);
+  } catch (e) {
+    if (context.mounted) showMessage(context, errorText(e), error: true);
+    return false;
+  }
+  if (!context.mounted) return false;
+  final name = await promptText(
+    context,
+    title: 'Importa «${info.name}»',
+    label: 'Nome della nuova knowledge base',
+    initial: info.name,
+    message:
+        '${info.documents} documenti, esportata il ${info.exported}. '
+        'Verrà creata una nuova knowledge base: i documenti già compilati '
+        'restano così, quelli che aggiungerai dopo verranno compilati su '
+        'questo computer.',
+  );
+  if (name == null || !context.mounted) return false;
+  var applySettings = false;
+  if (info.hasSettings) {
+    applySettings = await confirm(
       context,
-      title: 'Importa «${info.name}»',
-      label: 'Nome della nuova knowledge base',
-      initial: info.name,
+      title: 'Usare anche le impostazioni di questa knowledge base?',
       message:
-          '${info.documents} documenti, esportata il ${info.exported}. '
-          'Verrà creata una nuova knowledge base: i documenti già compilati '
-          'restano così, quelli che aggiungerai dopo verranno compilati su '
-          'questo computer.',
+          'Il file contiene le impostazioni di chi l\'ha esportata: '
+          'servizio usato (Gemini o OpenRouter), modello, limite di '
+          'contesto. Le chiavi API non sono incluse e restano le tue.',
+      action: 'Usa le impostazioni',
     );
-    if (name == null || !context.mounted) return;
-    var applySettings = false;
-    if (info.hasSettings) {
-      applySettings = await confirm(
-        context,
-        title: 'Usare anche le impostazioni di questa knowledge base?',
-        message:
-            'Il file contiene le impostazioni di chi l\'ha esportata: '
-            'servizio usato (Gemini o OpenRouter), modello, limite di '
-            'contesto. Le chiavi API non sono incluse e restano le tue.',
-        action: 'Usa le impostazioni',
-      );
-      if (!context.mounted) return;
+    if (!context.mounted) return false;
+  }
+  try {
+    await state.importWorkspace(
+      file.path,
+      name,
+      applySettings: applySettings,
+      replaceEmpty: replaceEmpty,
+    );
+    if (context.mounted) {
+      showMessage(context, 'Knowledge base «$name» importata');
     }
-    try {
-      await state.importWorkspace(
-        file.path,
-        name,
-        applySettings: applySettings,
-      );
-      if (context.mounted) {
-        showMessage(context, 'Knowledge base «$name» importata');
-      }
-    } catch (e) {
-      if (context.mounted) showMessage(context, errorText(e), error: true);
-    }
+    return true;
+  } catch (e) {
+    if (context.mounted) showMessage(context, errorText(e), error: true);
+    return false;
   }
 }

@@ -112,6 +112,42 @@ pub fn display_name(model: &str) -> String {
     }
 }
 
+/// Nome comprensibile per chi non è del mestiere:
+/// "openrouter:nvidia/nemotron-3-ultra-550b-a55b:free" → "Nemotron 3 Ultra 550B · gratuito",
+/// "models/gemini-3.8-flash" → "Gemini 3.8 Flash".
+pub fn friendly_name(model: &str) -> String {
+    let (base, free) = match model.strip_prefix(OPENROUTER_PREFIX) {
+        Some(m) => (m.rsplit('/').next().unwrap_or(m), m.ends_with(":free")),
+        None => (model.trim_start_matches("models/"), false),
+    };
+    let base = base.trim_end_matches(":free");
+    let words: Vec<String> = base
+        .split(['-', '_'])
+        .filter(|w| !w.is_empty())
+        // Parametri attivi («a55b») e varianti tecniche non dicono nulla all'utente.
+        .filter(|w| {
+            let l = w.to_lowercase();
+            !(l.starts_with('a') && l.len() > 2 && l.ends_with('b') && l[1..l.len() - 1].chars().all(|c| c.is_ascii_digit()))
+                && !matches!(l.as_str(), "it" | "instruct" | "preview" | "latest" | "exp")
+        })
+        .map(|w| {
+            let l = w.to_lowercase();
+            if l.ends_with('b') && l[..l.len() - 1].chars().all(|c| c.is_ascii_digit() || c == '.') && l.len() > 1 {
+                l.to_uppercase()
+            } else {
+                let mut c = w.chars();
+                c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+            }
+        })
+        .collect();
+    let name = words.join(" ");
+    if free {
+        format!("{name} · gratuito")
+    } else {
+        name
+    }
+}
+
 impl Clients {
     fn stream(
         &self,
@@ -287,4 +323,18 @@ pub fn generate_with_tools(
         }
     }
     Err(last_err.unwrap_or_else(|| anyhow::anyhow!("nessun modello disponibile")))
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+
+    #[test]
+    fn friendly_names() {
+        assert_eq!(friendly_name("openrouter:nvidia/nemotron-3-ultra-550b-a55b:free"), "Nemotron 3 Ultra 550B · gratuito");
+        assert_eq!(friendly_name("openrouter:google/gemma-4-31b-it:free"), "Gemma 4 31B · gratuito");
+        assert_eq!(friendly_name("openrouter:deepseek/deepseek-v4"), "Deepseek V4");
+        assert_eq!(friendly_name("models/gemini-3.8-flash"), "Gemini 3.8 Flash");
+        assert_eq!(friendly_name("models/gemini-3.5-flash-lite-preview"), "Gemini 3.5 Flash Lite");
+    }
 }

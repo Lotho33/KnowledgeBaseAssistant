@@ -89,15 +89,42 @@ class AppState extends ChangeNotifier {
         (m) => m.name == j['theme'],
         orElse: () => ThemeMode.dark,
       );
+      firstRunDone = j['first_run_done'] == true;
     } catch (_) {
       // Primo avvio o file illeggibile: restano i valori predefiniti.
     }
   }
 
+  Future<void> _saveUiPrefs() => _uiFile.writeAsString(
+    jsonEncode({'theme': themeMode.name, 'first_run_done': firstRunDone}),
+  );
+
   Future<void> setThemeMode(ThemeMode mode) async {
     themeMode = mode;
     notifyListeners();
-    await _uiFile.writeAsString(jsonEncode({'theme': mode.name}));
+    await _saveUiPrefs();
+  }
+
+  /// Il primo avvio guidato è stato completato o rimandato.
+  bool firstRunDone = false;
+
+  Future<void> setFirstRunDone() async {
+    firstRunDone = true;
+    await _saveUiPrefs();
+  }
+
+  /// Domanda da fare appena la chat è pronta (dal primo avvio guidato).
+  String? _pendingQuestion;
+
+  void askWhenReady(String question) {
+    _pendingQuestion = question;
+    notifyListeners();
+  }
+
+  String? takePendingQuestion() {
+    final q = _pendingQuestion;
+    _pendingQuestion = null;
+    return q;
   }
 
   /// Almeno un provider LLM configurato (Gemini o OpenRouter).
@@ -167,12 +194,22 @@ class AppState extends ChangeNotifier {
     String path,
     String name, {
     bool applySettings = false,
+    bool replaceEmpty = false,
   }) async {
+    final empty = [
+      for (final w in workspaces)
+        if (w.documentCount == 0) w.id,
+    ];
     final id = await app_api.importWorkspace(
       path: path,
       name: name,
       applySettings: applySettings,
     );
+    if (replaceEmpty) {
+      for (final e in empty) {
+        await app_api.deleteWorkspace(id: e);
+      }
+    }
     workspaces = await app_api.listWorkspaces();
     if (applySettings) settings = await settings_api.getSettings();
     await selectWorkspace(id);
