@@ -373,6 +373,11 @@ class _WorkspaceSelector extends StatelessWidget {
           onPressed: () => _onMenu(context, state, 'import'),
           child: const Text('Importa knowledge base…'),
         ),
+        MenuItemButton(
+          leadingIcon: const Icon(Icons.forum_outlined, size: 18),
+          onPressed: () => _onMenu(context, state, 'export_chats'),
+          child: const Text('Esporta conversazioni (per il controllo)…'),
+        ),
         const Divider(height: 12),
         MenuItemButton(
           leadingIcon: Icon(
@@ -422,6 +427,8 @@ class _WorkspaceSelector extends StatelessWidget {
         await _export(context, state);
       case 'import':
         await _import(context, state);
+      case 'export_chats':
+        await _exportChats(context, state);
     }
   }
 
@@ -454,6 +461,31 @@ class _WorkspaceSelector extends StatelessWidget {
     }
   }
 
+  Future<void> _exportChats(BuildContext context, AppState state) async {
+    final id = state.workspaceId;
+    if (id == null) return;
+    final loc = await getSaveLocation(
+      suggestedName: app_api.chatsExportFileName(id: id),
+      acceptedTypeGroups: const [
+        XTypeGroup(label: 'Archivio zip', extensions: ['zip']),
+      ],
+      confirmButtonText: 'Esporta',
+    );
+    if (loc == null || !context.mounted) return;
+    try {
+      final r = await app_api.exportChats(id: id, path: loc.path);
+      if (context.mounted) {
+        showMessage(
+          context,
+          'Esportate ${r.chats} conversazioni (${r.questions} domande). '
+          'Manda il file a chi controlla le risposte.',
+        );
+      }
+    } catch (e) {
+      if (context.mounted) showMessage(context, errorText(e), error: true);
+    }
+  }
+
   Future<void> _import(BuildContext context, AppState state) async {
     final file = await openFile(acceptedTypeGroups: const [_kbaType]);
     if (file == null || !context.mounted) return;
@@ -477,8 +509,25 @@ class _WorkspaceSelector extends StatelessWidget {
           'questo computer.',
     );
     if (name == null || !context.mounted) return;
+    var applySettings = false;
+    if (info.hasSettings) {
+      applySettings = await confirm(
+        context,
+        title: 'Usare anche le impostazioni di questa knowledge base?',
+        message:
+            'Il file contiene le impostazioni di chi l\'ha esportata: '
+            'servizio usato (Gemini o OpenRouter), modello, limite di '
+            'contesto. Le chiavi API non sono incluse e restano le tue.',
+        action: 'Usa le impostazioni',
+      );
+      if (!context.mounted) return;
+    }
     try {
-      await state.importWorkspace(file.path, name);
+      await state.importWorkspace(
+        file.path,
+        name,
+        applySettings: applySettings,
+      );
       if (context.mounted) {
         showMessage(context, 'Knowledge base «$name» importata');
       }

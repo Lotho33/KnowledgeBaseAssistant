@@ -36,27 +36,71 @@ Future<PackageInfo> exportWorkspace({
   required String path,
 }) => RustLib.instance.api.crateApiAppExportWorkspace(id: id, path: path);
 
+/// Nome suggerito per lo storico delle conversazioni esportato.
+String chatsExportFileName({required String id}) =>
+    RustLib.instance.api.crateApiAppChatsExportFileName(id: id);
+
+/// Esporta tutte le conversazioni (domande, risposte, modello usato,
+/// giudizi) in uno zip con una versione leggibile e una strutturata.
+Future<ChatsExport> exportChats({required String id, required String path}) =>
+    RustLib.instance.api.crateApiAppExportChats(id: id, path: path);
+
 /// Legge le informazioni di un file `.kba` senza importarlo.
 Future<PackageInfo> inspectPackage({required String path}) =>
     RustLib.instance.api.crateApiAppInspectPackage(path: path);
 
 /// Importa un file `.kba` come nuova knowledge base; restituisce il suo id.
-Future<String> importWorkspace({required String path, required String name}) =>
-    RustLib.instance.api.crateApiAppImportWorkspace(path: path, name: name);
+/// Con `apply_settings` applica anche le impostazioni dell'app contenute nel
+/// pacchetto (fornitore, modello, limite di contesto; mai le chiavi).
+Future<String> importWorkspace({
+  required String path,
+  required String name,
+  required bool applySettings,
+}) => RustLib.instance.api.crateApiAppImportWorkspace(
+  path: path,
+  name: name,
+  applySettings: applySettings,
+);
+
+class ChatsExport {
+  final PlatformInt64 chats;
+  final PlatformInt64 questions;
+
+  const ChatsExport({required this.chats, required this.questions});
+
+  @override
+  int get hashCode => chats.hashCode ^ questions.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ChatsExport &&
+          runtimeType == other.runtimeType &&
+          chats == other.chats &&
+          questions == other.questions;
+}
 
 class PackageInfo {
   final String name;
   final String exported;
   final PlatformInt64 documents;
 
+  /// Il pacchetto contiene le impostazioni dell'app di chi l'ha esportato.
+  final bool hasSettings;
+
   const PackageInfo({
     required this.name,
     required this.exported,
     required this.documents,
+    required this.hasSettings,
   });
 
   @override
-  int get hashCode => name.hashCode ^ exported.hashCode ^ documents.hashCode;
+  int get hashCode =>
+      name.hashCode ^
+      exported.hashCode ^
+      documents.hashCode ^
+      hasSettings.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -65,7 +109,8 @@ class PackageInfo {
           runtimeType == other.runtimeType &&
           name == other.name &&
           exported == other.exported &&
-          documents == other.documents;
+          documents == other.documents &&
+          hasSettings == other.hasSettings;
 }
 
 class WorkspaceInfo {

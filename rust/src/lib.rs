@@ -9,6 +9,7 @@
 pub mod answer;
 pub mod archive;
 pub mod compile;
+pub mod history;
 pub mod api;
 mod frb_generated;
 pub mod ingest;

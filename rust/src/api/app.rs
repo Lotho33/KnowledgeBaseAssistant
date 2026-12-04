@@ -53,11 +53,13 @@ pub struct PackageInfo {
     pub name: String,
     pub exported: String,
     pub documents: i64,
+    /// Il pacchetto contiene le impostazioni dell'app di chi l'ha esportato.
+    pub has_settings: bool,
 }
 
 impl From<crate::package::Manifest> for PackageInfo {
     fn from(m: crate::package::Manifest) -> Self {
-        Self { name: m.nome, exported: m.esportato, documents: m.documenti }
+        Self { name: m.nome, exported: m.esportato, documents: m.documenti, has_settings: false }
     }
 }
 
@@ -81,15 +83,51 @@ pub fn export_workspace(id: String, path: String) -> Result<PackageInfo> {
     Ok(crate::package::export(&dir, &name, &dest)?.into())
 }
 
+/// Nome suggerito per lo storico delle conversazioni esportato.
+#[flutter_rust_bridge::frb(sync)]
+pub fn chats_export_file_name(id: String) -> String {
+    let name = workspace::name_of(&id).unwrap_or(id);
+    let safe: String = name.chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' { c } else { '_' }).collect();
+    format!("Conversazioni {} {}.zip", safe.trim(), chrono::Local::now().format("%Y-%m-%d"))
+}
+
+pub struct ChatsExport {
+    pub chats: i64,
+    pub questions: i64,
+}
+
+/// Esporta tutte le conversazioni (domande, risposte, modello usato,
+/// giudizi) in uno zip con una versione leggibile e una strutturata.
+pub fn export_chats(id: String, path: String) -> Result<ChatsExport> {
+    let store = workspace::open_store(&id)?;
+    let name = workspace::name_of(&id)?;
+    let mut dest = PathBuf::from(path);
+    if dest.extension().is_none() {
+        dest.set_extension("zip");
+    }
+    let (chats, questions) = crate::history::export(&store, &name, &dest)?;
+    Ok(ChatsExport { chats, questions })
+}
+
 /// Legge le informazioni di un file `.kba` senza importarlo.
 pub fn inspect_package(path: String) -> Result<PackageInfo> {
-    Ok(crate::package::read_manifest(std::path::Path::new(&path))?.into())
+    let file = std::path::Path::new(&path);
+    let mut info: PackageInfo = crate::package::read_manifest(file)?.into();
+    info.has_settings = crate::package::read_settings(file).ok().flatten().is_some();
+    Ok(info)
 }
 
 /// Importa un file `.kba` come nuova knowledge base; restituisce il suo id.
-pub fn import_workspace(path: String, name: String) -> Result<String> {
+/// Con `apply_settings` applica anche le impostazioni dell'app contenute nel
+/// pacchetto (fornitore, modello, limite di contesto; mai le chiavi).
+pub fn import_workspace(path: String, name: String, apply_settings: bool) -> Result<String> {
     let file = PathBuf::from(path);
     let manifest = crate::package::read_manifest(&file)?;
+    if apply_settings {
+        if let Some(s) = crate::package::read_settings(&file)? {
+            workspace::save_settings(&s)?;
+        }
+    }
     let name = if name.trim().is_empty() { manifest.nome } else { name };
     let (id, dir) = workspace::reserve(&name)?;
     match crate::package::import(&file, &dir) {

@@ -58,6 +58,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChatMessage dco_decode_chat_message(dynamic raw);
 
   @protected
+  ChatsExport dco_decode_chats_export(dynamic raw);
+
+  @protected
   CompileStatus dco_decode_compile_status(dynamic raw);
 
   @protected
@@ -165,6 +168,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChatMessage sse_decode_chat_message(SseDeserializer deserializer);
+
+  @protected
+  ChatsExport sse_decode_chats_export(SseDeserializer deserializer);
 
   @protected
   CompileStatus sse_decode_compile_status(SseDeserializer deserializer);
@@ -295,6 +301,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_chat_message(ChatMessage self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_chats_export(ChatsExport self, SseSerializer serializer);
 
   @protected
   void sse_encode_compile_status(CompileStatus self, SseSerializer serializer);

@@ -150,9 +150,18 @@ class AppState extends ChangeNotifier {
   }
 
   /// Importa un file `.kba` come nuova knowledge base e la apre.
-  Future<void> importWorkspace(String path, String name) async {
-    final id = await app_api.importWorkspace(path: path, name: name);
+  Future<void> importWorkspace(
+    String path,
+    String name, {
+    bool applySettings = false,
+  }) async {
+    final id = await app_api.importWorkspace(
+      path: path,
+      name: name,
+      applySettings: applySettings,
+    );
     workspaces = await app_api.listWorkspaces();
+    if (applySettings) settings = await settings_api.getSettings();
     await selectWorkspace(id);
   }
 

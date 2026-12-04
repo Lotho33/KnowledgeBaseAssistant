@@ -5,6 +5,8 @@
 //! - `kb.sqlite`: copia consistente della knowledge base (testi compilati,
 //!   schede, sezioni, istruzioni), senza chat e senza le risposte in memoria
 //!   non approvate;
+//! - `impostazioni.json`: le impostazioni dell'app (fornitore, modello,
+//!   limite di contesto, Gemini attivo o no), senza chiavi API;
 //! - `Documenti originali/…`: i file di partenza.
 //!
 //! L'archivio delle tabelle (`archivio.sqlite`) non viene incluso: si
@@ -24,6 +26,7 @@ use crate::store::{Store, ORIGINALS_DIR, SCHEMA_VERSION};
 pub const EXTENSION: &str = "kba";
 const FORMAT: &str = "kba-knowledge-base";
 const VERSION: i64 = 1;
+const SETTINGS_FILE: &str = "impostazioni.json";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Manifest {
@@ -82,6 +85,11 @@ fn export_with_snapshot(store: Store, snapshot: &Path, ws_dir: &Path, name: &str
             .large_file(true);
         zip.start_file("manifest.json", opts)?;
         zip.write_all(serde_json::to_string_pretty(&manifest)?.as_bytes())?;
+        // Impostazioni dell'app, senza chiavi (che restano nel portachiavi).
+        if let Ok(settings) = crate::workspace::load_settings() {
+            zip.start_file(SETTINGS_FILE, opts)?;
+            zip.write_all(serde_json::to_string_pretty(&settings)?.as_bytes())?;
+        }
         zip.start_file("kb.sqlite", opts)?;
         std::io::copy(&mut std::fs::File::open(snapshot)?, &mut zip)?;
         let originals = ws_dir.join(ORIGINALS_DIR);
@@ -135,6 +143,16 @@ pub fn read_manifest(file: &Path) -> Result<Manifest> {
         bail!("la knowledge base è stata esportata da una versione più recente dell'applicazione: aggiorna l'app");
     }
     Ok(m)
+}
+
+/// Impostazioni dell'app contenute nel pacchetto (None nei pacchetti che non
+/// le hanno).
+pub fn read_settings(file: &Path) -> Result<Option<crate::workspace::Settings>> {
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(file)?)?;
+    let Ok(mut entry) = zip.by_name(SETTINGS_FILE) else { return Ok(None) };
+    let mut s = String::new();
+    entry.read_to_string(&mut s)?;
+    Ok(Some(serde_json::from_str(&s).context("impostazioni.json non valido")?))
 }
 
 /// Estrae il pacchetto nella cartella (vuota) `dest` di un nuovo workspace.
@@ -206,6 +224,14 @@ mod tests {
         s.set_compile_state(1, "done", 1, 1, "").unwrap();
         s.set_setting("instructions", "Siamo un magazzino.").unwrap();
         assert!(!s.search_sections("registrano", 5).unwrap().is_empty(), "ricerca vuota già prima");
+        let data = tempfile::tempdir().unwrap();
+        crate::workspace::set_data_dir(data.path()).unwrap();
+        crate::workspace::save_settings(&crate::workspace::Settings {
+            context_budget: Some(40_000),
+            gemini_disabled: true,
+            ..Default::default()
+        })
+        .unwrap();
         let chat = s.create_chat("prova").unwrap();
         s.add_message(chat, "user", "domanda riservata", "").unwrap();
         drop(s);
@@ -215,6 +241,9 @@ mod tests {
         let m = export(src.path(), "Magazzino", &file).unwrap();
         assert_eq!(m.documenti, 1);
         assert_eq!(read_manifest(&file).unwrap().nome, "Magazzino");
+        let settings = read_settings(&file).unwrap().expect("impostazioni nel pacchetto");
+        assert_eq!(settings.context_budget, Some(40_000));
+        assert!(settings.gemini_disabled);
 
         let dest = tempfile::tempdir().unwrap();
         import(&file, dest.path()).unwrap();
