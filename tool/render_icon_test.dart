@@ -48,6 +48,12 @@ void main() {
       const inset = 0.04;
       File('assets/app_icon.png')
           .writeAsBytesSync(await render(512, inset: inset));
+      Directory('linux/flatpak/icons').createSync(recursive: true);
+      for (final px in [128, 256]) {
+        File('linux/flatpak/icons/$px.png').writeAsBytesSync(
+          await render(px, inset: inset),
+        );
+      }
       final sizes = [16, 24, 32, 48, 64, 128, 256];
       File('windows/runner/resources/app_icon.ico').writeAsBytesSync(
         ico([for (final px in sizes) (px, await render(px, inset: inset))]),
