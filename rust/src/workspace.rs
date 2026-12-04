@@ -42,7 +42,7 @@ pub struct Settings {
     pub context_budget: Option<i64>,
     /// Fornitore per la compilazione della knowledge base: "gemini" (Gemini,
     /// poi OpenRouter), "openrouter" (OpenRouter, poi Gemini) o
-    /// "openrouter_only". None = "gemini".
+    /// "openrouter_only". None = "openrouter".
     pub compile_provider: Option<String>,
     /// Gemini disattivato dall'utente: si usa solo OpenRouter.
     #[serde(default)]

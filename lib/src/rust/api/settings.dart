@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `cached`, `client`, `compile_candidates`, `list_models_with`, `model_candidates`, `openrouter_client`
+// These functions are ignored because they are not marked as `pub`: `cached`, `client`, `compile_candidates`, `list_models_with`, `model_candidates`, `openrouter_client`, `order_candidates`
 // These functions are ignored (category: IgnoreBecauseExplicitAttribute): `answers_start_on_openrouter`, `chat_candidates`, `clients`
 
 /// Modelli selezionabili per le risposte, nell'ordine in cui la scelta

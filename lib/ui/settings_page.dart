@@ -237,94 +237,6 @@ class _SettingsPageState extends State<SettingsPage> {
           ],
         ),
       ]),
-      _section(context, 'Google Gemini', icon: Icons.diamond_outlined, [
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Usa Gemini'),
-          subtitle: Text(
-            s?.geminiEnabled ?? true
-                ? 'Le risposte partono da Gemini; OpenRouter resta la riserva.'
-                : 'Spento: si usa solo OpenRouter.',
-          ),
-          value: s?.geminiEnabled ?? true,
-          onChanged: (v) async {
-            await settings_api.setGeminiEnabled(enabled: v);
-            await state.refreshSettings();
-            await _reload();
-          },
-        ),
-        Text(
-          s?.hasApiKey ?? false
-              ? 'Chiave Gemini configurata.'
-              : 'Serve una chiave di Google AI Studio.',
-        ),
-        const SizedBox(height: 8),
-        FieldWithActions(
-          field: TextField(
-            controller: _key,
-            obscureText: true,
-            decoration: InputDecoration(
-              labelText: s?.hasApiKey ?? false
-                  ? 'Sostituisci chiave Gemini'
-                  : 'Chiave Gemini',
-              border: const OutlineInputBorder(),
-            ),
-            onSubmitted: (_) => _saveKey(),
-          ),
-          actions: [
-            FilledButton(
-              onPressed: _busy ? null : _saveKey,
-              child: _busy
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Text('Verifica e salva'),
-            ),
-            if (s?.hasApiKey ?? false)
-              TextButton(
-                onPressed: () async {
-                  await settings_api.deleteApiKey();
-                  await state.refreshSettings();
-                  await _reload();
-                },
-                child: const Text('Rimuovi'),
-              ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            TextButton.icon(
-              onPressed: _useGemini,
-              icon: const Icon(Icons.school_outlined, size: 18),
-              label: const Text('Guida per ottenere la chiave'),
-            ),
-            TextButton.icon(
-              onPressed: () => launchUrl(Uri.parse(aiStudioKeysUrl)),
-              icon: const Icon(Icons.open_in_new, size: 16),
-              label: const Text('Apri Google AI Studio'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Card(
-          color: theme.colorScheme.tertiaryContainer,
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Text(
-              'Riservatezza: con il piano GRATUITO di Gemini, Google può '
-              'usare i contenuti inviati (domande ed estratti dei documenti) '
-              'per migliorare i propri prodotti, anche con revisione umana. '
-              'Con il piano a pagamento no.',
-              style: TextStyle(color: theme.colorScheme.onTertiaryContainer),
-            ),
-          ),
-        ),
-      ]),
     ];
 
     final right = <Widget>[
@@ -382,6 +294,100 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ],
       ),
+      _section(
+        context,
+        'Google Gemini (facoltativo)',
+        icon: Icons.diamond_outlined,
+        [
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Usa Gemini come riserva'),
+            subtitle: Text(
+              s?.geminiEnabled ?? true
+                  ? 'Riserva: si usa solo se OpenRouter non risponde (o se '
+                        'scegli un modello Gemini).'
+                  : 'Spento: si usa solo OpenRouter.',
+            ),
+            value: s?.geminiEnabled ?? true,
+            onChanged: (v) async {
+              await settings_api.setGeminiEnabled(enabled: v);
+              await state.refreshSettings();
+              await _reload();
+            },
+          ),
+          Text(
+            s?.hasApiKey ?? false
+                ? 'Chiave Gemini configurata.'
+                : 'Serve una chiave di Google AI Studio.',
+          ),
+          const SizedBox(height: 8),
+          FieldWithActions(
+            field: TextField(
+              controller: _key,
+              obscureText: true,
+              decoration: InputDecoration(
+                labelText: s?.hasApiKey ?? false
+                    ? 'Sostituisci chiave Gemini'
+                    : 'Chiave Gemini',
+                border: const OutlineInputBorder(),
+              ),
+              onSubmitted: (_) => _saveKey(),
+            ),
+            actions: [
+              FilledButton(
+                onPressed: _busy ? null : _saveKey,
+                child: _busy
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('Verifica e salva'),
+              ),
+              if (s?.hasApiKey ?? false)
+                TextButton(
+                  onPressed: () async {
+                    await settings_api.deleteApiKey();
+                    await state.refreshSettings();
+                    await _reload();
+                  },
+                  child: const Text('Rimuovi'),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              TextButton.icon(
+                onPressed: _useGemini,
+                icon: const Icon(Icons.school_outlined, size: 18),
+                label: const Text('Guida per ottenere la chiave'),
+              ),
+              TextButton.icon(
+                onPressed: () => launchUrl(Uri.parse(aiStudioKeysUrl)),
+                icon: const Icon(Icons.open_in_new, size: 16),
+                label: const Text('Apri Google AI Studio'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Card(
+            color: theme.colorScheme.tertiaryContainer,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Text(
+                'Riservatezza: con il piano GRATUITO di Gemini, Google può '
+                'usare i contenuti inviati (domande ed estratti dei documenti) '
+                'per migliorare i propri prodotti, anche con revisione umana. '
+                'Con il piano a pagamento no.',
+                style: TextStyle(color: theme.colorScheme.onTertiaryContainer),
+              ),
+            ),
+          ),
+        ],
+      ),
       _advanced(context, state, s),
     ];
 
@@ -435,11 +441,11 @@ class _SettingsPageState extends State<SettingsPage> {
               AdaptiveChoice<String>(
                 minWideWidth: 640,
                 options: const [
-                  ('gemini', 'Gemini, poi OpenRouter', null),
                   ('openrouter', 'OpenRouter, poi Gemini', null),
+                  ('gemini', 'Gemini, poi OpenRouter', null),
                   ('openrouter_only', 'Solo OpenRouter', null),
                 ],
-                selected: s?.compileProvider ?? 'gemini',
+                selected: s?.compileProvider ?? 'openrouter',
                 onChanged: (v) async {
                   await settings_api.setCompileProvider(provider: v);
                   await state.refreshSettings();

@@ -106,43 +106,53 @@ pub(crate) fn model_candidates(g: &Gemini) -> Result<Vec<String>> {
     Ok(out)
 }
 
-/// Catena completa per la chat: Gemini, poi i modelli gratuiti di OpenRouter.
-/// Modelli per le risposte; con `need_tools` solo quelli che sanno chiamare
-/// gli strumenti (servono per consultare l'archivio).
+/// Catena completa per la chat: prima i modelli gratuiti di OpenRouter, poi
+/// Gemini come riserva. Un modello scelto esplicitamente va per primo (con
+/// un modello Gemini scelto, Gemini passa davanti). Con `need_tools` solo i
+/// modelli che sanno chiamare gli strumenti (servono per consultare l'archivio).
 #[flutter_rust_bridge::frb(ignore)]
 pub fn chat_candidates(c: &Clients, need_tools: bool) -> Result<Vec<String>> {
-    let mut out = Vec::new();
+    let chosen = workspace::load_settings()?.model;
+    let mut gemini_models = Vec::new();
     if let Some(g) = &c.gemini {
-        // Per le risposte niente modelli «lite» (meno affidabili sui casi con
-        // più documenti ed eccezioni): se i flash non sono disponibili si passa
-        // a OpenRouter. Resta valido un lite scelto esplicitamente dall'utente.
-        let chosen = workspace::load_settings()?.model;
+        // Niente modelli «lite» (meno affidabili sui casi con più documenti ed
+        // eccezioni), salvo se scelti esplicitamente.
         match model_candidates(g) {
-            Ok(m) => out.extend(m.into_iter().filter(|m| !m.contains("lite") || chosen.as_deref() == Some(m.as_str()))),
+            Ok(m) => gemini_models
+                .extend(m.into_iter().filter(|m| !m.contains("lite") || chosen.as_deref() == Some(m.as_str()))),
             Err(e) if c.openrouter.is_none() => return Err(e),
             Err(_) => {}
         }
     }
+    let mut openrouter_models = Vec::new();
     if let Some(o) = &c.openrouter {
         let models = cached(OPENROUTER, || o.list_models())?;
         let usable: Vec<_> = models.iter().filter(|m| !need_tools || m.tools).cloned().collect();
-        out.extend(
+        openrouter_models.extend(
             openai::free_candidates(&usable, MIN_FALLBACK_CONTEXT)
                 .into_iter()
                 .map(|m| format!("{OPENROUTER_PREFIX}{m}")),
         );
     }
-    // Modello OpenRouter scelto esplicitamente: per primo.
-    if let (Some(_), Some(chosen)) = (&c.openrouter, workspace::load_settings()?.model) {
-        if chosen.starts_with(OPENROUTER_PREFIX) {
-            out.retain(|m| *m != chosen);
-            out.insert(0, chosen);
-        }
-    }
+    let out = order_candidates(openrouter_models, gemini_models, chosen.as_deref());
     if out.is_empty() {
         return Err(anyhow!("nessun modello disponibile"));
     }
     Ok(out)
+}
+
+/// OpenRouter prima, Gemini di riserva; il modello scelto (se disponibile)
+/// in testa, e con lui il suo fornitore.
+fn order_candidates(openrouter: Vec<String>, gemini: Vec<String>, chosen: Option<&str>) -> Vec<String> {
+    let gemini_first = chosen.is_some_and(|m| !m.starts_with(OPENROUTER_PREFIX) && gemini.iter().any(|g| g == m));
+    let mut out = if gemini_first { [gemini, openrouter].concat() } else { [openrouter, gemini].concat() };
+    if let Some(m) = chosen {
+        if m.starts_with(OPENROUTER_PREFIX) && out.iter().any(|o| o == m) {
+            out.retain(|o| o != m);
+            out.insert(0, m.to_string());
+        }
+    }
+    out
 }
 
 /// Modello che si può scegliere per le risposte, con un nome comprensibile.
@@ -159,18 +169,8 @@ pub struct ModelChoice {
 pub fn answer_model_options() -> Result<Vec<ModelChoice>> {
     let c = clients()?;
     let mut ids = chat_candidates(&c, false)?;
-    // Il modello scelto non deve cambiare l'ordine «consigliato».
-    if let Some(chosen) = workspace::load_settings()?.model {
-        if ids.first() == Some(&chosen) {
-            ids.remove(0);
-            let pos = if chosen.starts_with(OPENROUTER_PREFIX) {
-                ids.iter().position(|m| m.starts_with(OPENROUTER_PREFIX)).unwrap_or(ids.len())
-            } else {
-                0
-            };
-            ids.insert(pos, chosen);
-        }
-    }
+    // Ordine «consigliato», indipendente dalla scelta: OpenRouter, poi Gemini.
+    ids.sort_by_key(|m| !m.starts_with(OPENROUTER_PREFIX));
     let mut seen = std::collections::HashSet::new();
     Ok(ids
         .into_iter()
@@ -189,11 +189,15 @@ pub fn answer_model_options() -> Result<Vec<ModelChoice>> {
 #[flutter_rust_bridge::frb(ignore)]
 pub fn answers_start_on_openrouter() -> bool {
     let Ok(s) = workspace::load_settings() else { return false };
-    if let Some(m) = &s.model {
-        return m.starts_with(crate::llm::OPENROUTER_PREFIX);
+    let openrouter = crate::secrets::get(OPENROUTER).ok().flatten().is_some();
+    match &s.model {
+        // Modello Gemini scelto esplicitamente: si parte da Gemini.
+        Some(m) if !m.starts_with(crate::llm::OPENROUTER_PREFIX) => {
+            let gemini = !s.gemini_disabled && crate::secrets::get(PROVIDER).ok().flatten().is_some();
+            !gemini && openrouter
+        }
+        _ => openrouter,
     }
-    let gemini = !s.gemini_disabled && crate::secrets::get(PROVIDER).ok().flatten().is_some();
-    !gemini && crate::secrets::get(OPENROUTER).ok().flatten().is_some()
 }
 
 pub fn get_settings() -> Result<AppSettings> {
@@ -201,7 +205,7 @@ pub fn get_settings() -> Result<AppSettings> {
     Ok(AppSettings {
         has_api_key: crate::secrets::get(PROVIDER)?.is_some(),
         has_openrouter_key: crate::secrets::get(OPENROUTER)?.is_some(),
-        compile_provider: s.compile_provider.clone().unwrap_or_else(|| "gemini".into()),
+        compile_provider: s.compile_provider.clone().unwrap_or_else(|| "openrouter".into()),
         gemini_enabled: !s.gemini_disabled,
         model: s.model,
         context_budget: s.context_budget.unwrap_or(workspace::DEFAULT_CONTEXT_BUDGET),
@@ -238,7 +242,7 @@ pub fn list_models() -> Result<Vec<ModelOption>> {
 /// Modelli per la compilazione, secondo il fornitore scelto. `vision`: la
 /// richiesta contiene immagini (pagine dei PDF).
 pub(crate) fn compile_candidates(c: &Clients, vision: bool) -> Result<Vec<String>> {
-    let pref = workspace::load_settings()?.compile_provider.unwrap_or_else(|| "gemini".into());
+    let pref = workspace::load_settings()?.compile_provider.unwrap_or_else(|| "openrouter".into());
     let gemini: Vec<String> = match &c.gemini {
         Some(g) if pref != "openrouter_only" => model_candidates(g).unwrap_or_default(),
         _ => Vec::new(),
@@ -346,4 +350,29 @@ pub fn set_workspace_instructions(workspace: String, instructions: String) -> Re
 #[flutter_rust_bridge::frb(sync)]
 pub fn default_instructions() -> String {
     crate::answer::DEFAULT_INSTRUCTIONS.to_string()
+}
+
+#[cfg(test)]
+mod order_tests {
+    use super::*;
+
+    fn v(x: &[&str]) -> Vec<String> {
+        x.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn openrouter_first_gemini_as_fallback() {
+        let or = v(&["openrouter:a:free", "openrouter:b:free"]);
+        let g = v(&["models/gemini-flash"]);
+        assert_eq!(order_candidates(or.clone(), g.clone(), None), v(&["openrouter:a:free", "openrouter:b:free", "models/gemini-flash"]));
+        // Gemini scelto: Gemini davanti, OpenRouter di riserva.
+        assert_eq!(
+            order_candidates(or.clone(), g.clone(), Some("models/gemini-flash")),
+            v(&["models/gemini-flash", "openrouter:a:free", "openrouter:b:free"])
+        );
+        // Modello OpenRouter scelto: in testa.
+        assert_eq!(order_candidates(or.clone(), g.clone(), Some("openrouter:b:free"))[0], "openrouter:b:free");
+        // Scelta non più disponibile: ordine normale.
+        assert_eq!(order_candidates(or, g, Some("models/sparito"))[0], "openrouter:a:free");
+    }
 }
