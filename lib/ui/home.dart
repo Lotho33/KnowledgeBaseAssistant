@@ -473,6 +473,37 @@ class _WorkspaceSelector extends StatelessWidget {
   Future<void> _exportChats(BuildContext context, AppState state) async {
     final id = state.workspaceId;
     if (id == null) return;
+    final last = await app_api.lastChatsExport(id: id);
+    if (!context.mounted) return;
+    var onlyNew = false;
+    if (last != null) {
+      final choice = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Esporta conversazioni'),
+          content: Text(
+            'L\'ultima esportazione è del ${formatDateTime(last)}. '
+            'Vuoi esportare solo le conversazioni da allora o tutte?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Annulla'),
+            ),
+            OutlinedButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Tutte'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Solo le nuove'),
+            ),
+          ],
+        ),
+      );
+      if (choice == null || !context.mounted) return;
+      onlyNew = choice;
+    }
     final loc = await getSaveLocation(
       suggestedName: app_api.chatsExportFileName(id: id),
       acceptedTypeGroups: const [
@@ -482,8 +513,15 @@ class _WorkspaceSelector extends StatelessWidget {
     );
     if (loc == null || !context.mounted) return;
     try {
-      final r = await app_api.exportChats(id: id, path: loc.path);
-      if (context.mounted) {
+      final r = await app_api.exportChats(
+        id: id,
+        path: loc.path,
+        onlyNew: onlyNew,
+      );
+      if (!context.mounted) return;
+      if (r.questions == 0) {
+        showMessage(context, 'Nessuna conversazione nuova da esportare');
+      } else {
         showMessage(
           context,
           'Esportate ${r.chats} conversazioni (${r.questions} domande). '

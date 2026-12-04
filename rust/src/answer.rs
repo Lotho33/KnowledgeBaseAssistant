@@ -57,7 +57,9 @@ compilare), riporta cosa prevede ciascuno, in sezioni separate se serve.
 alla situazione descritta. Se un'eccezione esiste ma riguarda altri casi, non presentarla \
 come applicabile: o la ometti o la citi con le sue condizioni esatte («questa deroga vale \
 solo se …; non nel caso chiesto»). Mai mettere nell'«In breve» un'eccezione che non si \
-applica al caso.
+applica al caso. Nella sezione «Eccezioni e casi particolari» metti solo varianti \
+dell'operazione chiesta (tipi di merce, importi, situazioni diverse dello stesso caso): \
+non elencare regole di altri argomenti solo perché stanno nello stesso documento.
 12. Conseguenze: se il testo prevede conseguenze per un adempimento mancato o in ritardo \
 (sanzioni, penali, perdita di compensi, addebiti, blocchi), riportale sempre in concreto: \
 cosa succede e quanto, aprendo il paragrafo a cui il testo rimanda. Non fermarti a \

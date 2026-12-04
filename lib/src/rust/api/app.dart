@@ -40,10 +40,21 @@ Future<PackageInfo> exportWorkspace({
 String chatsExportFileName({required String id}) =>
     RustLib.instance.api.crateApiAppChatsExportFileName(id: id);
 
+/// Data dell'ultima esportazione delle conversazioni (None = mai).
+Future<String?> lastChatsExport({required String id}) =>
+    RustLib.instance.api.crateApiAppLastChatsExport(id: id);
+
 /// Esporta tutte le conversazioni (domande, risposte, modello usato,
 /// giudizi) in uno zip con una versione leggibile e una strutturata.
-Future<ChatsExport> exportChats({required String id, required String path}) =>
-    RustLib.instance.api.crateApiAppExportChats(id: id, path: path);
+Future<ChatsExport> exportChats({
+  required String id,
+  required String path,
+  required bool onlyNew,
+}) => RustLib.instance.api.crateApiAppExportChats(
+  id: id,
+  path: path,
+  onlyNew: onlyNew,
+);
 
 /// Legge le informazioni di un file `.kba` senza importarlo.
 Future<PackageInfo> inspectPackage({required String path}) =>

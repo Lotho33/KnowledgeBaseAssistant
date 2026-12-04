@@ -16,6 +16,8 @@ use serde::Serialize;
 use crate::store::Store;
 
 const FORMAT: &str = "kba-conversazioni";
+/// Impostazione della knowledge base: data dell'ultima esportazione.
+pub const LAST_EXPORT_KEY: &str = "chats_exported_until";
 
 #[derive(Serialize)]
 pub struct HistoryDocument {
@@ -49,12 +51,15 @@ pub struct History {
     pub versione_app: String,
     pub knowledge_base: String,
     pub esportato: String,
+    /// Solo i messaggi successivi a questa data (None = tutti).
+    pub dal: Option<String>,
     pub documenti: Vec<HistoryDocument>,
     pub conversazioni: Vec<HistoryChat>,
 }
 
-/// Raccoglie le conversazioni con almeno una domanda, dalla più vecchia.
-pub fn collect(store: &Store, kb_name: &str) -> Result<History> {
+/// Raccoglie le conversazioni con almeno una domanda, dalla più vecchia;
+/// con `since` solo i messaggi successivi a quella data.
+pub fn collect(store: &Store, kb_name: &str, since: Option<&str>) -> Result<History> {
     let documenti = store
         .list_documents()?
         .into_iter()
@@ -67,6 +72,7 @@ pub fn collect(store: &Store, kb_name: &str) -> Result<History> {
         let messaggi: Vec<HistoryMessage> = store
             .messages(id)?
             .into_iter()
+            .filter(|m| since.is_none_or(|t| m.created_at.as_str() > t))
             .map(|m| HistoryMessage {
                 ruolo: if m.role == "user" { "domanda".into() } else { "risposta".into() },
                 testo: m.content,
@@ -84,6 +90,7 @@ pub fn collect(store: &Store, kb_name: &str) -> Result<History> {
         versione_app: env!("CARGO_PKG_VERSION").into(),
         knowledge_base: kb_name.into(),
         esportato: chrono::Local::now().format("%Y-%m-%d %H:%M").to_string(),
+        dal: since.map(str::to_string),
         documenti,
         conversazioni,
     })
@@ -92,9 +99,10 @@ pub fn collect(store: &Store, kb_name: &str) -> Result<History> {
 /// Versione leggibile (Markdown).
 pub fn to_markdown(h: &History) -> String {
     let mut md = format!(
-        "# Conversazioni — {}\n\nEsportate il {} · app {} · {} conversazioni, {} domande.\n\n## Documenti\n\n",
+        "# Conversazioni — {}\n\nEsportate il {}{} · app {} · {} conversazioni, {} domande.\n\n## Documenti\n\n",
         h.knowledge_base,
         h.esportato,
+        h.dal.as_deref().map(|d| format!(" (solo dopo il {d})")).unwrap_or_default(),
         h.versione_app,
         h.conversazioni.len(),
         h.conversazioni.iter().flat_map(|c| &c.messaggi).filter(|m| m.ruolo == "domanda").count()
@@ -120,10 +128,18 @@ pub fn to_markdown(h: &History) -> String {
     md
 }
 
-/// Scrive lo zip in `dest`; restituisce (conversazioni, domande).
-pub fn export(store: &Store, kb_name: &str, dest: &Path) -> Result<(i64, i64)> {
-    let h = collect(store, kb_name)?;
+/// Scrive lo zip in `dest`; restituisce (conversazioni, domande). Con
+/// `only_new` solo i messaggi successivi all'esportazione precedente. Dopo
+/// un'esportazione riuscita la data viene salvata nella knowledge base.
+pub fn export(store: &Store, kb_name: &str, dest: &Path, only_new: bool) -> Result<(i64, i64)> {
+    let since = if only_new { store.get_setting(LAST_EXPORT_KEY)? } else { None };
+    let started = crate::store::now();
+    let h = collect(store, kb_name, since.as_deref())?;
     let questions = h.conversazioni.iter().flat_map(|c| &c.messaggi).filter(|m| m.ruolo == "domanda").count();
+    if questions == 0 {
+        // Niente da esportare: nessun file e la data resta quella di prima.
+        return Ok((0, 0));
+    }
     let partial = dest.with_extension("zip.part");
     let result = (|| -> Result<()> {
         let mut zip = zip::ZipWriter::new(std::fs::File::create(&partial)?);
@@ -140,6 +156,7 @@ pub fn export(store: &Store, kb_name: &str, dest: &Path) -> Result<(i64, i64)> {
         return Err(e);
     }
     std::fs::rename(&partial, dest)?;
+    store.set_setting(LAST_EXPORT_KEY, &started)?;
     Ok((h.conversazioni.len() as i64, questions as i64))
 }
 
@@ -159,7 +176,7 @@ mod tests {
         s.set_message_feedback(a, -1).unwrap();
 
         let file = dir.path().join("conv.zip");
-        let (chats, questions) = export(&s, "Magazzino", &file).unwrap();
+        let (chats, questions) = export(&s, "Magazzino", &file, true).unwrap();
         assert_eq!((chats, questions), (1, 1), "la conversazione vuota non si esporta");
 
         let mut zip = zip::ZipArchive::new(std::fs::File::open(&file).unwrap()).unwrap();
@@ -173,5 +190,32 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&js).unwrap();
         assert_eq!(v["formato"], FORMAT);
         assert_eq!(v["conversazioni"][0]["messaggi"][1]["giudizio"], -1);
+    }
+
+    #[test]
+    fn only_new_exports_messages_after_previous_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(dir.path()).unwrap();
+        let chat = s.create_chat("Resi").unwrap();
+        s.add_message(chat, "user", "Domanda vecchia", "").unwrap();
+        s.add_message(chat, "assistant", "Risposta vecchia", "m").unwrap();
+        let file = dir.path().join("a.zip");
+        assert_eq!(export(&s, "K", &file, true).unwrap(), (1, 1));
+        // La data salvata è precedente ai messaggi seguenti.
+        s.set_setting(LAST_EXPORT_KEY, "2000-01-01 00:00:00").unwrap();
+        s.conn
+            .execute("UPDATE message SET created_at = '1999-12-31 00:00:00'", [])
+            .unwrap();
+        let altra = s.create_chat("Giacenze").unwrap();
+        s.add_message(altra, "user", "Domanda nuova", "").unwrap();
+        let h = collect(&s, "K", Some("2000-01-01 00:00:00")).unwrap();
+        assert_eq!(h.conversazioni.len(), 1);
+        assert_eq!(h.conversazioni[0].messaggi[0].testo, "Domanda nuova");
+        // Solo nuove: niente di vecchio; tutte: entrambe.
+        assert_eq!(export(&s, "K", &file, true).unwrap(), (1, 1));
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(export(&s, "K", &file, true).unwrap(), (0, 0), "nulla di nuovo");
+        assert!(!file.exists(), "nessun file se non c'è nulla di nuovo");
+        assert_eq!(export(&s, "K", &file, false).unwrap(), (2, 2));
     }
 }

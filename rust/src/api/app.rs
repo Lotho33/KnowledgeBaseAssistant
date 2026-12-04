@@ -96,16 +96,21 @@ pub struct ChatsExport {
     pub questions: i64,
 }
 
+/// Data dell'ultima esportazione delle conversazioni (None = mai).
+pub fn last_chats_export(id: String) -> Result<Option<String>> {
+    workspace::open_store(&id)?.get_setting(crate::history::LAST_EXPORT_KEY)
+}
+
 /// Esporta tutte le conversazioni (domande, risposte, modello usato,
 /// giudizi) in uno zip con una versione leggibile e una strutturata.
-pub fn export_chats(id: String, path: String) -> Result<ChatsExport> {
+pub fn export_chats(id: String, path: String, only_new: bool) -> Result<ChatsExport> {
     let store = workspace::open_store(&id)?;
     let name = workspace::name_of(&id)?;
     let mut dest = PathBuf::from(path);
     if dest.extension().is_none() {
         dest.set_extension("zip");
     }
-    let (chats, questions) = crate::history::export(&store, &name, &dest)?;
+    let (chats, questions) = crate::history::export(&store, &name, &dest, only_new)?;
     Ok(ChatsExport { chats, questions })
 }
 

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:knowledge_base_assistant/ui/citations.dart';
 import 'package:knowledge_base_assistant/ui/cited_figures.dart';
+import 'package:knowledge_base_assistant/ui/widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
 // PNG 1×1 valido.
@@ -22,6 +23,22 @@ void main() {
       '8:1:null',
     ]);
     expect(citedSources('[D1 p.1] [D1 p.2] [D1 p.3]', max: 2).length, 2);
+  });
+
+  test('date leggibili', () {
+    expect(formatDateTime('2026-12-04 09:05:00'), '4/12/2026 alle 09:05');
+    expect(formatDateTime('mai'), 'mai');
+  });
+
+  test('intervalli di pagine: una fonte per pagina', () {
+    final s = citedSources(
+      'Filmatura [D2 p.6‑8]; vedi anche [D2 pp. 7-9] e [D5 p.40–200]',
+    );
+    expect(s.map((c) => '${c.documentId}:${c.page}').toList(), [
+      '2:6', '2:7', '2:8', '2:9',
+      // Intervalli lunghi: solo le prime pagine.
+      for (var p = 40; p < 48; p++) '5:$p',
+    ]);
   });
 
   for (final width in [320.0, 1000.0]) {

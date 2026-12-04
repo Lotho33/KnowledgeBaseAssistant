@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 2115443700;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1767352595;
 
 // Section: executor
 
@@ -842,11 +842,13 @@ fn wire__crate__api__app__export_chats_impl(
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_id = <String>::sse_decode(&mut deserializer);
             let api_path = <String>::sse_decode(&mut deserializer);
+            let api_only_new = <bool>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
                     (move || {
-                        let output_ok = crate::api::app::export_chats(api_id, api_path)?;
+                        let output_ok =
+                            crate::api::app::export_chats(api_id, api_path, api_only_new)?;
                         std::result::Result::Ok(output_ok)
                     })(),
                 )
@@ -1269,6 +1271,41 @@ fn wire__crate__api__documents__knowledge_map_impl(
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
                     (move || {
                         let output_ok = crate::api::documents::knowledge_map(api_workspace)?;
+                        std::result::Result::Ok(output_ok)
+                    })(),
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__app__last_chats_export_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "last_chats_export",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_id = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let output_ok = crate::api::app::last_chats_export(api_id)?;
                         std::result::Result::Ok(output_ok)
                     })(),
                 )
@@ -2894,57 +2931,58 @@ fn pde_ffi_dispatcher_primary_impl(
         33 => wire__crate__api__app__inspect_package_impl(port, ptr, rust_vec_len, data_len),
         34 => wire__crate__api__update__install_update_impl(port, ptr, rust_vec_len, data_len),
         35 => wire__crate__api__documents__knowledge_map_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__chat__list_chats_impl(port, ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__documents__list_documents_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__settings__list_models_impl(port, ptr, rust_vec_len, data_len),
-        39 => wire__crate__api__app__list_workspaces_impl(port, ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__settings__openrouter_status_impl(port, ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__documents__originals_folder_impl(port, ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__documents__page_figures_impl(port, ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__compile__recompile_all_impl(port, ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__compile__recompile_document_impl(port, ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__chat__regenerate_impl(port, ptr, rust_vec_len, data_len),
-        46 => {
+        36 => wire__crate__api__app__last_chats_export_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__chat__list_chats_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__documents__list_documents_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__settings__list_models_impl(port, ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__app__list_workspaces_impl(port, ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__settings__openrouter_status_impl(port, ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__documents__originals_folder_impl(port, ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__documents__page_figures_impl(port, ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__compile__recompile_all_impl(port, ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__compile__recompile_document_impl(port, ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__chat__regenerate_impl(port, ptr, rust_vec_len, data_len),
+        47 => {
             wire__crate__api__documents__related_documents_impl(port, ptr, rust_vec_len, data_len)
         }
-        47 => wire__crate__api__documents__rename_document_impl(port, ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__app__rename_workspace_impl(port, ptr, rust_vec_len, data_len),
-        49 => {
+        48 => wire__crate__api__documents__rename_document_impl(port, ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__app__rename_workspace_impl(port, ptr, rust_vec_len, data_len),
+        50 => {
             wire__crate__api__compile__retry_compilation_now_impl(port, ptr, rust_vec_len, data_len)
         }
-        50 => wire__crate__api__documents__section_page_impl(port, ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__settings__set_api_key_impl(port, ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__compile__set_compilation_paused_impl(
+        51 => wire__crate__api__documents__section_page_impl(port, ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__settings__set_api_key_impl(port, ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__compile__set_compilation_paused_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        53 => {
+        54 => {
             wire__crate__api__settings__set_compile_provider_impl(port, ptr, rust_vec_len, data_len)
         }
-        54 => {
+        55 => {
             wire__crate__api__settings__set_context_budget_impl(port, ptr, rust_vec_len, data_len)
         }
-        55 => {
+        56 => {
             wire__crate__api__documents__set_document_pinned_impl(port, ptr, rust_vec_len, data_len)
         }
-        56 => wire__crate__api__chat__set_feedback_impl(port, ptr, rust_vec_len, data_len),
-        57 => {
+        57 => wire__crate__api__chat__set_feedback_impl(port, ptr, rust_vec_len, data_len),
+        58 => {
             wire__crate__api__settings__set_gemini_enabled_impl(port, ptr, rust_vec_len, data_len)
         }
-        58 => wire__crate__api__settings__set_model_impl(port, ptr, rust_vec_len, data_len),
-        59 => {
+        59 => wire__crate__api__settings__set_model_impl(port, ptr, rust_vec_len, data_len),
+        60 => {
             wire__crate__api__settings__set_openrouter_key_impl(port, ptr, rust_vec_len, data_len)
         }
-        60 => wire__crate__api__settings__set_workspace_instructions_impl(
+        61 => wire__crate__api__settings__set_workspace_instructions_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        62 => wire__crate__api__documents__sync_originals_impl(port, ptr, rust_vec_len, data_len),
-        63 => wire__crate__api__documents__update_document_markdown_impl(
+        63 => wire__crate__api__documents__sync_originals_impl(port, ptr, rust_vec_len, data_len),
+        64 => wire__crate__api__documents__update_document_markdown_impl(
             port,
             ptr,
             rust_vec_len,
@@ -2966,7 +3004,7 @@ fn pde_ffi_dispatcher_sync_impl(
         5 => wire__crate__api__app__chats_export_file_name_impl(ptr, rust_vec_len, data_len),
         12 => wire__crate__api__settings__default_instructions_impl(ptr, rust_vec_len, data_len),
         24 => wire__crate__api__app__export_file_name_impl(ptr, rust_vec_len, data_len),
-        61 => wire__crate__api__documents__supported_extensions_impl(ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__documents__supported_extensions_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }

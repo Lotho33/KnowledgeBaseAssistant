@@ -204,3 +204,11 @@ class FieldWithActions extends StatelessWidget {
     );
   }
 }
+
+/// «2026-12-04 10:15:00» → «4/12/2026 alle 10:15» (invariato se non è una data).
+String formatDateTime(String s) {
+  final d = DateTime.tryParse(s);
+  if (d == null) return s;
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${d.day}/${d.month}/${d.year} alle ${two(d.hour)}:${two(d.minute)}';
+}
