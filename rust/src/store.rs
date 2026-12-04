@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 
 /// Cartella (visibile all'utente) con i documenti di partenza.
 pub const ORIGINALS_DIR: &str = "Documenti originali";
@@ -36,20 +36,10 @@ CREATE TABLE IF NOT EXISTS section (
     ordinal     INTEGER NOT NULL,
     path        TEXT NOT NULL,
     page        INTEGER,
-    text        TEXT NOT NULL
+    text        TEXT NOT NULL,
+    keywords    TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS section_doc ON section(document_id);
-
-CREATE VIRTUAL TABLE IF NOT EXISTS section_fts USING fts5(
-    path, text, content='section', content_rowid='id',
-    tokenize='unicode61 remove_diacritics 2'
-);
-CREATE TRIGGER IF NOT EXISTS section_ai AFTER INSERT ON section BEGIN
-    INSERT INTO section_fts(rowid, path, text) VALUES (new.id, new.path, new.text);
-END;
-CREATE TRIGGER IF NOT EXISTS section_ad AFTER DELETE ON section BEGIN
-    INSERT INTO section_fts(section_fts, rowid, path, text) VALUES ('delete', old.id, old.path, old.text);
-END;
 
 CREATE TABLE IF NOT EXISTS chat (
     id         INTEGER PRIMARY KEY,
@@ -149,8 +139,47 @@ pub struct MessageRow {
     pub feedback: i64,
 }
 
+/// Indice di ricerca delle sezioni: titolo, parole chiave (sinonimi e termini
+/// d'uso generati in compilazione) e testo.
+const FTS_SCHEMA: &str = r#"
+CREATE VIRTUAL TABLE section_fts USING fts5(
+    path, keywords, text, content='section', content_rowid='id',
+    tokenize='unicode61 remove_diacritics 2'
+);
+CREATE TRIGGER section_ai AFTER INSERT ON section BEGIN
+    INSERT INTO section_fts(rowid, path, keywords, text) VALUES (new.id, new.path, new.keywords, new.text);
+END;
+CREATE TRIGGER section_ad AFTER DELETE ON section BEGIN
+    INSERT INTO section_fts(section_fts, rowid, path, keywords, text)
+        VALUES ('delete', old.id, old.path, old.keywords, old.text);
+END;
+CREATE TRIGGER section_au AFTER UPDATE ON section BEGIN
+    INSERT INTO section_fts(section_fts, rowid, path, keywords, text)
+        VALUES ('delete', old.id, old.path, old.keywords, old.text);
+    INSERT INTO section_fts(rowid, path, keywords, text) VALUES (new.id, new.path, new.keywords, new.text);
+END;
+INSERT INTO section_fts(section_fts) VALUES ('rebuild');
+"#;
+
 /// Aggiunge le colonne introdotte dopo la prima versione dello schema.
 fn migrate(conn: &Connection) -> Result<()> {
+    let scols: Vec<String> = conn
+        .prepare("SELECT name FROM pragma_table_info('section')")?
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    if !scols.iter().any(|c| c == "keywords") {
+        conn.execute_batch("ALTER TABLE section ADD COLUMN keywords TEXT NOT NULL DEFAULT '';")?;
+    }
+    let fts: Option<String> = conn
+        .query_row("SELECT sql FROM sqlite_master WHERE name = 'section_fts'", [], |r| r.get(0))
+        .optional()?;
+    if !fts.is_some_and(|sql| sql.contains("keywords")) {
+        conn.execute_batch(
+            "DROP TRIGGER IF EXISTS section_ai; DROP TRIGGER IF EXISTS section_ad;
+             DROP TRIGGER IF EXISTS section_au; DROP TABLE IF EXISTS section_fts;",
+        )?;
+        conn.execute_batch(FTS_SCHEMA)?;
+    }
     let cols: Vec<String> = conn
         .prepare("SELECT name FROM pragma_table_info('message')")?
         .query_map([], |r| r.get(0))?
@@ -203,6 +232,11 @@ pub fn unique_name(dir: &Path, filename: &str) -> String {
         .map(|i| format!("{stem} ({i}){ext}"))
         .find(|n| !dir.join(n).exists())
         .unwrap()
+}
+
+/// Impostazione che registra la versione delle parole chiave di un documento.
+pub fn keywords_key(doc: i64) -> String {
+    format!("keywords_version:{doc}")
 }
 
 pub fn now() -> String {
@@ -338,6 +372,25 @@ impl Store {
         )?;
         tx.execute("DELETE FROM section WHERE document_id = ?1", [id])?;
         insert_sections(&tx, id, sections)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Sezioni di un documento: (id, percorso, testo), in ordine.
+    pub fn section_rows(&self, doc: i64) -> Result<Vec<(i64, String, String)>> {
+        let mut st = self.conn.prepare("SELECT id, path, text FROM section WHERE document_id = ?1 ORDER BY ordinal")?;
+        let rows = st.query_map([doc], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn set_section_keywords(&mut self, keywords: &[(i64, String)]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut st = tx.prepare("UPDATE section SET keywords = ?2 WHERE id = ?1")?;
+            for (id, k) in keywords {
+                st.execute(params![id, k])?;
+            }
+        }
         tx.commit()?;
         Ok(())
     }
@@ -645,6 +698,8 @@ impl Store {
 }
 
 fn insert_sections(tx: &rusqlite::Transaction, doc_id: i64, sections: &[NewSection]) -> Result<()> {
+    // Sezioni nuove: le parole chiave vanno ricalcolate.
+    tx.execute("DELETE FROM setting WHERE key = ?1", [keywords_key(doc_id)])?;
     let mut st = tx.prepare(
         "INSERT INTO section(document_id, ordinal, path, page, text) VALUES (?1, ?2, ?3, ?4, ?5)",
     )?;
@@ -714,5 +769,68 @@ mod tests {
         assert_eq!(hits[0].1, "Manuale > Resi");
         s.set_pinned(id, false).unwrap();
         assert!(s.pinned_documents().unwrap().is_empty());
+    }
+
+    fn doc_with_sections(s: &mut Store) -> i64 {
+        let d = NewDocument {
+            title: "Polizza",
+            filename: "polizza.pdf",
+            kind: "pdf",
+            sha256: "x",
+            original_path: "polizza.pdf",
+            markdown: "",
+            page_count: 1,
+            token_estimate: 10,
+            conversion: "compiled",
+            warnings: "",
+        };
+        let sections = vec![
+            NewSection { path: "Obblighi in caso di sinistro".into(), page: Some(1), text: "c) darne immediato avviso alla Società".into() },
+            NewSection { path: "Denuncia alle autorità".into(), page: Some(1), text: "In caso di furto presentare denuncia".into() },
+        ];
+        s.insert_document(&d, &sections).unwrap()
+    }
+
+    #[test]
+    fn keywords_make_sections_findable() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::open(dir.path()).unwrap();
+        let doc = doc_with_sections(&mut s);
+        let q = "entro quando avvisare l'assicurazione";
+        assert!(s.search_sections(q, 5).unwrap().is_empty() || s.search_sections(q, 5).unwrap()[0].1 != "Obblighi in caso di sinistro");
+        let rows = s.section_rows(doc).unwrap();
+        s.set_setting(&keywords_key(doc), "1").unwrap();
+        s.set_section_keywords(&[(rows[0].0, "avvisare assicurazione, denuncia danno, entro quando".into())]).unwrap();
+        let hits = s.search_sections(q, 5).unwrap();
+        assert_eq!(hits[0].1, "Obblighi in caso di sinistro");
+        // Il testo restituito resta quello della sezione, senza parole chiave.
+        assert!(!hits[0].3.contains("avvisare assicurazione"));
+        // Sezioni riscritte: parole chiave da ricalcolare.
+        s.replace_markdown(doc, "", 1, "compiled", "", &[NewSection { path: "X".into(), page: None, text: "y".into() }]).unwrap();
+        assert_eq!(s.get_setting(&keywords_key(doc)).unwrap(), None);
+    }
+
+    #[test]
+    fn migrates_search_index_of_schema_3() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let mut s = Store::open(dir.path()).unwrap();
+            doc_with_sections(&mut s);
+            // Come un archivio della versione 3: indice senza parole chiave.
+            s.conn
+                .execute_batch(
+                    "DROP TRIGGER section_ai; DROP TRIGGER section_ad; DROP TRIGGER section_au;
+                     DROP TABLE section_fts;
+                     ALTER TABLE section DROP COLUMN keywords;
+                     CREATE VIRTUAL TABLE section_fts USING fts5(path, text, content='section', content_rowid='id');
+                     INSERT INTO section_fts(section_fts) VALUES ('rebuild');
+                     PRAGMA user_version = 3;",
+                )
+                .unwrap();
+        }
+        let s = Store::open(dir.path()).unwrap();
+        assert_eq!(s.search_sections("avviso Società", 5).unwrap()[0].1, "Obblighi in caso di sinistro");
+        let doc = s.list_documents().unwrap()[0].id;
+        assert!(s.section_rows(doc).unwrap().len() == 2);
     }
 }

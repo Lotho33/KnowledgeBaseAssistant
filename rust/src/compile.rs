@@ -119,14 +119,15 @@ fn worker_loop() {
             continue;
         }
         let Some((ws, id)) = next_job() else {
-            // Nessun documento da compilare: si aggiornano le schede vecchie.
-            match refresh_next_summary() {
+            // Nessun documento da compilare: si aggiornano le schede vecchie e
+            // le parole chiave delle sezioni.
+            match refresh_next_summary().and_then(|done| if done { Ok(true) } else { refresh_next_keywords() }) {
                 Ok(true) => continue,
                 Ok(false) => {}
                 Err(e) => {
                     let why = match e.downcast_ref::<ProviderError>() {
                         Some(ProviderError::DailyQuota { .. }) => "Quota giornaliera esaurita".to_string(),
-                        _ => format!("Aggiornamento delle schede non riuscito: {e:#}"),
+                        _ => format!("Aggiornamento delle schede o delle parole chiave non riuscito: {e:#}"),
                     };
                     wait(Duration::from_secs(300), &why);
                     continue;
@@ -754,6 +755,101 @@ fn summarize(store: &Store, clients: &Clients, doc: &crate::store::DocRow, markd
     Ok(s)
 }
 
+// ---- parole chiave delle sezioni (Contextual Retrieval) --------------------
+
+const KEYWORDS_SYSTEM: &str = "\
+Prepari l'indice di ricerca di una knowledge base aziendale. Chi cerca usa parole sue, \
+spesso colloquiali o gergali, diverse da quelle del documento. Per ogni sezione numerata \
+scrivi UNA riga nel formato «N: parole» con 8-15 parole chiave o brevi espressioni, \
+separate da virgola, con cui qualcuno del mestiere cercherebbe quel contenuto ANCHE se \
+non compaiono nel testo: sinonimi, termini d'uso comune, il tipo di caso o di domanda a \
+cui la sezione risponde (es. per «darne immediato avviso alla Società» in una polizza: \
+avvisare assicurazione, denuncia danno, segnalare sinistro, merce danneggiata, entro \
+quando, termine). Non ripetere il titolo della sezione. Scrivi solo le righe, nient'altro.";
+
+/// Versione delle parole chiave: quelle più vecchie (o mancanti) vengono
+/// ricalcolate in background.
+pub const KEYWORDS_VERSION: &str = "1";
+
+/// Sezioni per richiesta e caratteri di testo per sezione.
+const KEYWORDS_BATCH: usize = 40;
+const KEYWORDS_SNIPPET: usize = 900;
+
+/// Calcola subito le parole chiave mancanti di tutte le knowledge base
+/// (senza il thread di compilazione); restituisce i documenti aggiornati.
+pub fn refresh_all_keywords() -> Result<usize> {
+    let mut n = 0;
+    while refresh_next_keywords()? {
+        n += 1;
+        eprintln!("{}", state().message);
+    }
+    Ok(n)
+}
+
+/// Calcola le parole chiave del primo documento che non le ha.
+/// `Ok(false)` se non c'è nulla da fare.
+fn refresh_next_keywords() -> Result<bool> {
+    for (ws, _) in workspace::list()? {
+        let mut store = workspace::open_store(&ws)?;
+        let Some(doc) = store.list_documents()?.into_iter().find(|d| {
+            matches!(d.compile_status.as_str(), "done" | "review" | "manual")
+                && store.get_setting(&crate::store::keywords_key(d.id)).ok().flatten().as_deref()
+                    != Some(KEYWORDS_VERSION)
+        }) else {
+            continue;
+        };
+        update(|s| {
+            s.current = Some((ws.clone(), doc.id, doc.title.clone()));
+            s.message = format!("Preparo le parole chiave di «{}»…", doc.title);
+        });
+        let clients = crate::api::settings::clients()?;
+        let sections = store.section_rows(doc.id)?;
+        let batches: Vec<_> = sections.chunks(KEYWORDS_BATCH).collect();
+        let mut all = Vec::new();
+        for (i, batch) in batches.iter().enumerate() {
+            update(|s| {
+                s.message = format!("Parole chiave di «{}» ({} di {})…", doc.title, i + 1, batches.len())
+            });
+            let request = keywords_request(&doc.title, &doc.summary, batch);
+            let models = crate::api::settings::compile_candidates(&clients, false)?;
+            let (reply, _) = generate(&clients, &models, KEYWORDS_SYSTEM, Turn::user(request))?;
+            all.extend(parse_keywords(&reply, batch));
+        }
+        store.set_section_keywords(&all)?;
+        store.set_setting(&crate::store::keywords_key(doc.id), KEYWORDS_VERSION)?;
+        update(|s| {
+            s.current = None;
+            s.message = format!("Parole chiave di «{}» pronte", doc.title);
+        });
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+fn keywords_request(title: &str, summary: &str, batch: &[(i64, String, String)]) -> String {
+    let mut out = format!("Documento: «{title}»\n{summary}\n\nSezioni:\n");
+    for (n, (_, path, text)) in batch.iter().enumerate() {
+        let snippet: String = text.chars().take(KEYWORDS_SNIPPET).collect();
+        out.push_str(&format!("\n[{}] {}\n{}\n", n + 1, path, snippet.trim()));
+    }
+    out
+}
+
+/// Righe «N: parole» → (id sezione, parole). Ignora le righe non valide.
+fn parse_keywords(reply: &str, batch: &[(i64, String, String)]) -> Vec<(i64, String)> {
+    let re = regex::Regex::new(r"^\W*\[?(\d{1,3})\]?\s*[:.)\-–]\s*(.+)$").unwrap();
+    reply
+        .lines()
+        .filter_map(|l| {
+            let c = re.captures(l.trim())?;
+            let n: usize = c[1].parse().ok()?;
+            let (id, _, _) = batch.get(n.checked_sub(1)?)?;
+            let words: String = c[2].replace('*', "").chars().take(400).collect();
+            Some((*id, words.trim().to_string()))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -819,5 +915,15 @@ mod tests {
         // Un numero vero che manca resta segnalato.
         let c = verify(&format!("{local}\nLa tolleranza è di 45 minuti."), compiled);
         assert_eq!(c.missing_numbers, vec!["45".to_string()]);
+    }
+
+    #[test]
+    fn parses_keyword_lines() {
+        let batch = vec![(10, "A".to_string(), "t".to_string()), (11, "B".to_string(), "t".to_string())];
+        let reply = "Ecco:\n1: avvisare assicurazione, denuncia danno\n**2.** sinistro, entro quando\n7: fuori\nriga senza numero";
+        assert_eq!(
+            parse_keywords(reply, &batch),
+            vec![(10, "avvisare assicurazione, denuncia danno".to_string()), (11, "sinistro, entro quando".to_string())]
+        );
     }
 }
