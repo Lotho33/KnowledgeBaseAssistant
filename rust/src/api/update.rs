@@ -34,6 +34,8 @@ pub fn app_version() -> String {
 fn os() -> &'static str {
     if cfg!(windows) {
         "windows"
+    } else if update::flatpak_id().is_some() {
+        "flatpak"
     } else if cfg!(target_os = "linux") {
         "linux"
     } else {

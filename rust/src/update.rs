@@ -67,6 +67,7 @@ impl Release {
         self.assets.iter().find(|a| match os {
             "windows" => a.name.starts_with("KnowledgeBaseAssistant-Setup") && a.name.ends_with(".exe"),
             "linux" => a.name.contains("linux-x64") && a.name.ends_with(".tar.gz"),
+            "flatpak" => a.name.ends_with(".flatpak"),
             _ => false,
         })
     }
@@ -138,7 +139,13 @@ pub fn download(rel: &Release, asset: &Asset, mut progress: impl FnMut(i64, i64)
     let expected =
         expected_sha256(&sums, &asset.name).ok_or_else(|| anyhow!("impronta di {} non trovata", asset.name))?;
 
-    let dir = std::env::temp_dir().join("kba-update");
+    // In Flatpak la /tmp è privata: la cache dell'app la vede anche il
+    // `flatpak` del sistema che installerà il pacchetto.
+    let base = match (flatpak_id(), std::env::var_os("XDG_CACHE_HOME")) {
+        (Some(_), Some(cache)) => PathBuf::from(cache),
+        _ => std::env::temp_dir(),
+    };
+    let dir = base.join("kba-update");
     std::fs::create_dir_all(&dir)?;
     let dest = dir.join(&asset.name);
     let partial = dir.join(format!("{}.part", asset.name));
@@ -181,9 +188,39 @@ pub fn linux_install_dir() -> Option<PathBuf> {
     (dir.join(LINUX_MARKER).is_file() && writable).then_some(dir)
 }
 
+/// Id dell'app se gira dentro Flatpak.
+pub fn flatpak_id() -> Option<String> {
+    std::env::var("FLATPAK_ID").ok().filter(|s| !s.is_empty())
+}
+
 /// L'aggiornamento si può installare dall'app su questo sistema.
 pub fn can_self_install() -> bool {
-    cfg!(windows) || linux_install_dir().is_some()
+    cfg!(windows) || flatpak_id().is_some() || linux_install_dir().is_some()
+}
+
+/// Installazione Flatpak dell'utente (`--user`) o di sistema (`--system`).
+fn flatpak_scope() -> &'static str {
+    let info = std::fs::read_to_string("/.flatpak-info").unwrap_or_default();
+    let system = info.lines().any(|l| l.starts_with("app-path=/var/lib/flatpak") || l.starts_with("app-path=/usr"));
+    if system { "--system" } else { "--user" }
+}
+
+/// Installa il nuovo `.flatpak` con il flatpak del sistema e avvia la nuova
+/// versione. I dati (in ~/.var/app) non vengono toccati.
+fn install_flatpak(path: &Path, id: &str) -> Result<()> {
+    let status = std::process::Command::new("flatpak-spawn")
+        .args(["--host", "flatpak", "install", flatpak_scope(), "--reinstall", "--noninteractive", "-y"])
+        .arg(path)
+        .status()
+        .context("impossibile avviare flatpak")?;
+    if !status.success() {
+        bail!("flatpak non è riuscito a installare l'aggiornamento ({status})");
+    }
+    std::process::Command::new("flatpak-spawn")
+        .args(["--host", "flatpak", "run", id])
+        .spawn()
+        .context("impossibile avviare la nuova versione")?;
+    Ok(())
 }
 
 /// Installa l'aggiornamento scaricato e avvia la nuova versione; poi l'app
@@ -202,6 +239,12 @@ pub fn install(path: &Path) -> Result<()> {
             .spawn()
             .context("impossibile avviare l'installer")?;
         return Ok(());
+    }
+    if let Some(id) = flatpak_id() {
+        if !name.ends_with(".flatpak") {
+            bail!("pacchetto non valido");
+        }
+        return install_flatpak(path, &id);
     }
     let dir = linux_install_dir()
         .ok_or_else(|| anyhow!("l'aggiornamento automatico funziona solo per l'app installata con install.sh"))?;
@@ -281,11 +324,13 @@ mod tests {
                 "assets":[
                   {"name":"KnowledgeBaseAssistant-linux-x64-1.1.0.tar.gz","browser_download_url":"https://e/l","size":10},
                   {"name":"KnowledgeBaseAssistant-Setup-1.1.0.exe","browser_download_url":"https://e/w","size":20},
+                  {"name":"KnowledgeBaseAssistant-1.1.0.flatpak","browser_download_url":"https://e/f","size":30},
                   {"name":"SHA256SUMS.txt","browser_download_url":"https://e/s","size":1}]}"#,
         )
         .unwrap();
         assert_eq!(rel.asset_for("windows").unwrap().browser_download_url, "https://e/w");
         assert_eq!(rel.asset_for("linux").unwrap().size, 10);
+        assert_eq!(rel.asset_for("flatpak").unwrap().size, 30);
         assert!(rel.asset_for("macos").is_none());
         assert_eq!(rel.sums_url(), Some("https://e/s"));
 

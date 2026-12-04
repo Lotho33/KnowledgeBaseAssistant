@@ -1,0 +1,41 @@
+# Flatpak dell'app, costruito dal bundle già compilato da `flutter build linux`.
+# Uso: scripts/build_flatpak.sh <versione> <file.flatpak>
+app-id: dev.lotho33.knowledge_base_assistant
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+command: kba
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # Chiavi API nel portachiavi di sistema (Secret Service).
+  - --talk-name=org.freedesktop.secrets
+  # Aggiornamento dall'app: installa il nuovo .flatpak scaricato.
+  - --talk-name=org.freedesktop.Flatpak
+modules:
+  - name: kba
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/lib/kba /app/bin
+      - cp -a bundle/. /app/lib/kba/
+      - rm -f /app/lib/kba/install.sh
+      - ln -s /app/lib/kba/kba /app/bin/kba
+      - install -Dm644 icon.png /app/share/icons/hicolor/512x512/apps/${FLATPAK_ID}.png
+      - install -Dm644 app.desktop /app/share/applications/${FLATPAK_ID}.desktop
+      - install -Dm644 app.metainfo.xml /app/share/metainfo/${FLATPAK_ID}.metainfo.xml
+    sources:
+      - type: dir
+        path: ../../build/linux/x64/release/bundle
+        dest: bundle
+      - type: file
+        path: ../../assets/app_icon.png
+        dest-filename: icon.png
+      - type: file
+        path: dev.lotho33.knowledge_base_assistant.desktop
+        dest-filename: app.desktop
+      - type: file
+        path: dev.lotho33.knowledge_base_assistant.metainfo.xml
+        dest-filename: app.metainfo.xml

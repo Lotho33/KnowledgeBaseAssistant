@@ -1,6 +1,6 @@
 [package]
 name = "kba_core"
-version = "1.0.2"
+version = "1.0.3"
 edition = "2021"
 description = "Core di KnowledgeBaseAssistant: ingestione documenti, archivio, motore di risposta LLM"
 

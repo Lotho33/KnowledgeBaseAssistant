@@ -49,4 +49,12 @@ cargo test --test real_corpus -- --ignored --nocapture                     # pro
 
 ### Build Windows
 
-La CI di GitHub (`.github/workflows/build.yml`) compila Linux e Windows e pubblica i pacchetti come artifact. In locale su Windows: `bash scripts/fetch_pdfium.sh windows` e poi `flutter build windows --release`.
+La CI di GitHub (`.github/workflows/build.yml`) compila Linux e Windows e pubblica i pacchetti come artifact.
+
+### Installazione
+
+- **Windows**: `KnowledgeBaseAssistant-Setup-<versione>.exe` dalle [release](https://github.com/Lotho33/KnowledgeBaseAssistant/releases/latest).
+- **Linux (consigliato)**: `KnowledgeBaseAssistant-<versione>.flatpak`; doppio clic oppure `flatpak install --user KnowledgeBaseAssistant-<versione>.flatpak`. Il Flatpak si costruisce in locale con `scripts/build_flatpak.sh <versione> <file>` (serve `org.freedesktop.Sdk//25.08`).
+- **Linux senza Flatpak**: estrai il `.tar.gz` e lancia `bundle/install.sh`.
+
+In tutti e tre i casi l'app si aggiorna da sola quando esce una versione nuova. In locale su Windows: `bash scripts/fetch_pdfium.sh windows` e poi `flutter build windows --release`.

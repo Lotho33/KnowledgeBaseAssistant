@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.lotho33.knowledge_base_assistant</id>
+  <name>Knowledge Base Assistant</name>
+  <summary>Risposte dai documenti della knowledge base</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LicenseRef-proprietary</project_license>
+  <description>
+    <p>Fai domande sui documenti di lavoro (regolamenti, procedure, manuali) e ricevi risposte con le fonti e le immagini delle pagine citate.</p>
+  </description>
+  <launchable type="desktop-id">dev.lotho33.knowledge_base_assistant.desktop</launchable>
+  <url type="homepage">https://github.com/Lotho33/KnowledgeBaseAssistant</url>
+  <content_rating type="oars-1.1"/>
+</component>

@@ -72,6 +72,15 @@ jobs:
           mkdir -p dist
           cp linux/install.sh build/linux/x64/release/bundle/
           tar -czf "dist/KnowledgeBaseAssistant-linux-x64-$v.tar.gz" -C build/linux/x64/release bundle
+      - name: Flatpak
+        run: |
+          v=$(grep -m1 '^version:' pubspec.yaml | sed -E 's/version: *([0-9.]+).*/\1/')
+          sudo apt-get install -y flatpak flatpak-builder
+          # Ubuntu 24.04 blocca i namespace utente che servono a bubblewrap.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08
+          scripts/build_flatpak.sh "$v" "dist/KnowledgeBaseAssistant-$v.flatpak"
       - uses: actions/upload-artifact@v7
         with:
           name: linux

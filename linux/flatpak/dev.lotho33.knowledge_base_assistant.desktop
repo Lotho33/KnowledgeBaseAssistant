@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Knowledge Base Assistant
+Comment=Risposte dai documenti della knowledge base
+Exec=kba
+Icon=dev.lotho33.knowledge_base_assistant
+Terminal=false
+Categories=Office;Utility;
+StartupWMClass=dev.lotho33.knowledge_base_assistant
