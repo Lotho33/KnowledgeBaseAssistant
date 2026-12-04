@@ -209,12 +209,16 @@ fn ask_inner(ws: &str, chat_id: i64, question: &str, force_fresh: bool, sink: &S
 
     let _ = sink.add(AnswerEvent::new("status", "Preparo il contesto…"));
     let settings = workspace::load_settings()?;
-    let budget = settings.context_budget.unwrap_or(workspace::DEFAULT_CONTEXT_BUDGET);
+    let configured = settings.context_budget.unwrap_or(workspace::DEFAULT_CONTEXT_BUDGET);
     let instructions = store.get_setting("instructions")?;
-    let prepared = answer::prepare(&store, instructions.as_deref(), question, budget)?;
-
     let clients = super::settings::clients()?;
-    let models = super::settings::chat_candidates(&clients, !prepared.tools.is_empty())?;
+    // Gli strumenti dell'archivio servono se ci sono tabelle: si chiede la
+    // lista dei modelli adatti prima di preparare il contesto, il cui budget
+    // dipende dal primo modello (OpenRouter → ricerca).
+    let need_tools = store.list_documents()?.iter().any(|d| !d.pinned);
+    let models = super::settings::chat_candidates(&clients, need_tools)?;
+    let budget = models.first().map(|m| answer::budget_for(m, configured)).unwrap_or(configured);
+    let prepared = answer::prepare(&store, instructions.as_deref(), question, budget)?;
     let _ = sink.add(AnswerEvent::new(
         "status",
         format!(

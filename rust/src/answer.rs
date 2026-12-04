@@ -159,8 +159,30 @@ fn excerpts(
     let mut used = 0;
     let first_room = room * 3 / 4;
     let mut chosen: Vec<(i64, String)> = Vec::new();
+    // Prima i documenti che, secondo la loro scheda («Si applica a»), vanno
+    // sempre verificati per questo tipo di caso, anche se la domanda non usa
+    // le loro parole: una o due sezioni ciascuno.
+    let route_room = room / 4;
+    for doc_id in routed_documents(&docs, question).into_iter().filter(|d| keep(*d)) {
+        let triggers = applies_to(&docs.iter().find(|d| d.id == doc_id).map(|d| d.summary.clone()).unwrap_or_default());
+        let mut hits = store.search_sections_in(doc_id, question, 3)?;
+        if hits.is_empty() {
+            hits = store.search_sections_in(doc_id, &triggers, 3)?;
+        }
+        for (_, path, page, text) in hits.into_iter().take(2) {
+            let t = estimate_tokens(&text) + 30;
+            if t > 4_000 || used + t > route_room {
+                continue;
+            }
+            used += t;
+            let page_marker = page.map(|p| format!("<!-- p:{p} -->\n")).unwrap_or_default();
+            let title = format!("{path} (documento che si applica a questo tipo di caso)");
+            out.push_str(&wrap_doc(doc_id, &title, &filename(doc_id), &format!("{page_marker}{text}")));
+            chosen.push((doc_id, text));
+        }
+    }
     for (doc_id, path, page, text) in store.search_sections(question, 300)? {
-        if !keep(doc_id) {
+        if !keep(doc_id) || chosen.iter().any(|(d, t)| *d == doc_id && *t == text) {
             continue;
         }
         let t = estimate_tokens(&text) + 30;
@@ -206,6 +228,64 @@ fn excerpts(
         }
     }
     Ok(out)
+}
+
+/// Riga «Si applica a» della scheda di un documento.
+fn applies_to(summary: &str) -> String {
+    summary
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("**Si applica a:**"))
+        .unwrap_or("")
+        .trim()
+        .to_string()
+}
+
+/// Radici (prime 4 lettere) delle parole significative di un testo: tollera
+/// le diverse forme delle parole (danno, danni, danneggiata).
+fn stems(text: &str) -> std::collections::BTreeSet<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .map(str::to_lowercase)
+        .filter(|w| w.chars().count() >= 4 && !crate::store::STOPWORDS.contains(&w.as_str()))
+        .map(|w| w.chars().take(4).collect())
+        .collect()
+}
+
+/// Documenti la cui riga «Si applica a» corrisponde alla domanda, dal più
+/// pertinente (al massimo 3). Le radici presenti in molti documenti contano
+/// poco: decide ciò che è specifico di un documento.
+fn routed_documents(docs: &[crate::store::DocRow], question: &str) -> Vec<i64> {
+    let q = stems(question);
+    let per_doc: Vec<(i64, std::collections::BTreeSet<String>)> =
+        docs.iter().map(|d| (d.id, stems(&applies_to(&d.summary)))).collect();
+    let mut scored: Vec<(f64, i64)> = per_doc
+        .iter()
+        .map(|(id, st)| {
+            let score: f64 = q
+                .iter()
+                .filter(|w| st.contains(*w))
+                .map(|w| 1.0 / per_doc.iter().filter(|(_, o)| o.contains(w)).count() as f64)
+                .sum();
+            (score, *id)
+        })
+        .filter(|(score, _)| *score >= 0.5)
+        .collect();
+    scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    scored.into_iter().take(3).map(|(_, id)| id).collect()
+}
+
+/// Contesto massimo con i modelli di OpenRouter: con il contesto completo i
+/// modelli gratuiti impiegano minuti; con la ricerca (~35k token) rispondono
+/// in decine di secondi senza perdere precisione (misurato sulla batteria
+/// di prova).
+pub const OPENROUTER_CONTEXT_BUDGET: i64 = 35_000;
+
+/// Budget di contesto effettivo per il primo modello che verrà interrogato.
+pub fn budget_for(first_model: &str, configured: i64) -> i64 {
+    if first_model.starts_with(crate::llm::OPENROUTER_PREFIX) {
+        configured.min(OPENROUTER_CONTEXT_BUDGET)
+    } else {
+        configured
+    }
 }
 
 pub fn pinned_tokens(store: &Store) -> Result<i64> {
@@ -362,5 +442,43 @@ mod tests {
         assert!(p.system.contains("entro 7 giorni"));
         assert!(p.system.contains("penale di 15 euro"), "{}", p.system);
         assert!(p.system.contains("§3.2 (paragrafo richiamato"));
+    }
+
+    #[test]
+    fn routes_question_to_document_that_applies() {
+        let (_d, mut s) = store_with_doc("<!-- p:1 -->\n## 1.0 RESI\n\nI resi vanno registrati entro 7 giorni.\n");
+        let md = "<!-- p:1 -->\n## 3.0 OBBLIGHI\n\nIl sinistro va notificato entro 3 giorni.\n";
+        s.insert_document(
+            &NewDocument {
+                title: "Polizza",
+                filename: "polizza.pdf",
+                kind: "pdf",
+                sha256: "y",
+                original_path: "originals/y.pdf",
+                markdown: md,
+                page_count: 1,
+                token_estimate: estimate_tokens(md),
+                conversion: "local",
+                warnings: "",
+            },
+            &crate::ingest::sections_of("Polizza", md),
+        )
+        .unwrap();
+        s.set_summary(1, "**Si applica a:** resi, reso, rientro").unwrap();
+        s.set_summary(2, "**Si applica a:** danno, danni, danneggiata, furto, sinistro").unwrap();
+        let docs = s.list_documents().unwrap();
+        assert_eq!(routed_documents(&docs, "Il pacco è arrivato danneggiato, cosa faccio?"), vec![2]);
+        assert!(routed_documents(&docs, "Che ore sono?").is_empty());
+        // La domanda non contiene parole del testo della polizza, ma la sua
+        // sezione arriva comunque nel contesto.
+        let ex = excerpts(&s, "Il pacco è arrivato danneggiato, cosa faccio?", 10_000, |_| true, |_| false).unwrap();
+        assert!(ex.contains("notificato entro 3 giorni"), "{ex}");
+    }
+
+    #[test]
+    fn openrouter_gets_search_budget() {
+        assert_eq!(budget_for("openrouter:nvidia/x:free", 250_000), OPENROUTER_CONTEXT_BUDGET);
+        assert_eq!(budget_for("models/gemini-3.8-flash", 250_000), 250_000);
+        assert_eq!(budget_for("openrouter:nvidia/x:free", 20_000), 20_000);
     }
 }

@@ -518,6 +518,20 @@ impl Store {
 
     /// Sezioni più pertinenti per una domanda (ricerca BM25 su FTS5).
     pub fn search_sections(&self, query: &str, limit: usize) -> Result<Vec<(i64, String, Option<i64>, String)>> {
+        self.search_sections_where(query, limit, None)
+    }
+
+    /// Come `search_sections`, ma solo nelle sezioni del documento `doc`.
+    pub fn search_sections_in(&self, doc: i64, query: &str, limit: usize) -> Result<Vec<(i64, String, Option<i64>, String)>> {
+        self.search_sections_where(query, limit, Some(doc))
+    }
+
+    fn search_sections_where(
+        &self,
+        query: &str,
+        limit: usize,
+        doc: Option<i64>,
+    ) -> Result<Vec<(i64, String, Option<i64>, String)>> {
         let terms: Vec<String> = query
             .split(|c: char| !c.is_alphanumeric())
             .map(str::to_lowercase)
@@ -531,10 +545,10 @@ impl Store {
         let mut st = self.conn.prepare(
             "SELECT s.document_id, s.path, s.page, s.text
              FROM section_fts f JOIN section s ON s.id = f.rowid
-             WHERE section_fts MATCH ?1
+             WHERE section_fts MATCH ?1 AND (?3 IS NULL OR s.document_id = ?3)
              ORDER BY bm25(section_fts) LIMIT ?2",
         )?;
-        let rows = st.query_map(params![fts_query, limit as i64], |r| {
+        let rows = st.query_map(params![fts_query, limit as i64, doc], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
         })?;
         Ok(rows.collect::<Result<_, _>>()?)

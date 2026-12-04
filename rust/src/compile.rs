@@ -119,6 +119,19 @@ fn worker_loop() {
             continue;
         }
         let Some((ws, id)) = next_job() else {
+            // Nessun documento da compilare: si aggiornano le schede vecchie.
+            match refresh_next_summary() {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err(e) => {
+                    let why = match e.downcast_ref::<ProviderError>() {
+                        Some(ProviderError::DailyQuota { .. }) => "Quota giornaliera esaurita".to_string(),
+                        _ => format!("Aggiornamento delle schede non riuscito: {e:#}"),
+                    };
+                    wait(Duration::from_secs(300), &why);
+                    continue;
+                }
+            }
             update(|s| {
                 s.current = None;
                 s.message = String::new();
@@ -230,6 +243,7 @@ pub fn compile_document(ws: &str, id: i64) -> Result<()> {
     let warnings = notes.join("\n");
     store.replace_markdown(id, &markdown, estimate_tokens(&markdown), "compiled", &warnings, &sections)?;
     store.set_summary(id, &summary)?;
+    store.set_setting(&summary_key(id), SUMMARY_VERSION)?;
     let status = if notes.is_empty() { "done" } else { "review" };
     store.set_compile_state(id, status, doc.page_count, doc.page_count, &warnings)?;
     update(|s| s.message = format!("«{}» compilato", doc.title));
@@ -662,13 +676,55 @@ pub fn sheet_overview(md: &str, max_chars: usize) -> String {
 
 const SUMMARY_SYSTEM: &str = "\
 Sei il bibliotecario di una knowledge base aziendale. Leggi il documento e scrivi la sua \
-scheda in italiano, in Markdown, esattamente con queste quattro righe:
+scheda in italiano, in Markdown, esattamente con queste cinque righe:
 **Di cosa tratta:** una o due frasi.
 **Quando consultarlo:** i casi pratici in cui serve (es. «per sapere come aprire una pratica di …»).
+**Si applica a:** le situazioni concrete in cui questo documento va SEMPRE verificato anche se \
+la domanda non lo nomina, come elenco di parole chiave separate da virgola, con sinonimi e \
+forme diverse delle parole che userebbe chi lavora (es. per una polizza: danno, danni, \
+danneggiata, rotta, furto, rubata, smarrimento, ammanco, sinistro, risarcimento, denuncia). \
+Al massimo 30 parole chiave, le più specifiche del documento.
 **Argomenti principali:** elenco separato da punto e virgola, con i numeri di paragrafo se ci sono.
 **Collegamenti:** quali altri documenti dell'elenco fornito sono citati o strettamente \
 collegati e perché, nel formato D<n> (titolo): motivo; scrivi «nessuno» se non ce ne sono.
 Non inventare: usa solo ciò che c'è nel documento.";
+
+/// Versione del formato della scheda: le schede più vecchie vengono riscritte
+/// in background (senza ricompilare il documento).
+pub const SUMMARY_VERSION: &str = "2";
+
+fn summary_key(id: i64) -> String {
+    format!("summary_version:{id}")
+}
+
+/// Riscrive la scheda del primo documento compilato con una scheda di
+/// formato precedente. `Ok(false)` se non c'è nulla da aggiornare.
+fn refresh_next_summary() -> Result<bool> {
+    for (ws, _) in workspace::list()? {
+        let store = workspace::open_store(&ws)?;
+        let Some(doc) = store.list_documents()?.into_iter().find(|d| {
+            matches!(d.compile_status.as_str(), "done" | "review")
+                && store.get_setting(&summary_key(d.id)).ok().flatten().as_deref() != Some(SUMMARY_VERSION)
+        }) else {
+            continue;
+        };
+        update(|s| {
+            s.current = Some((ws.clone(), doc.id, doc.title.clone()));
+            s.message = format!("Aggiorno la scheda di «{}»…", doc.title);
+        });
+        let clients = crate::api::settings::clients()?;
+        let markdown = store.document_markdown(doc.id)?;
+        let summary = summarize(&store, &clients, &doc, &markdown)?;
+        store.set_summary(doc.id, &summary)?;
+        store.set_setting(&summary_key(doc.id), SUMMARY_VERSION)?;
+        update(|s| {
+            s.current = None;
+            s.message = format!("Scheda di «{}» aggiornata", doc.title);
+        });
+        return Ok(true);
+    }
+    Ok(false)
+}
 
 fn summarize(store: &Store, clients: &Clients, doc: &crate::store::DocRow, markdown: &str) -> Result<String> {
     let others: String = store

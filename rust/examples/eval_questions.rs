@@ -59,7 +59,12 @@ fn main() -> anyhow::Result<()> {
     let model = models[0].clone();
     let instructions = store.get_setting("instructions")?;
     let mut report = format!("# Valutazione — {model}\n\n");
-    let budget: i64 = std::env::var("KBA_BUDGET").ok().and_then(|b| b.parse().ok()).unwrap_or(workspace::DEFAULT_CONTEXT_BUDGET);
+    // KBA_BUDGET forza il budget; altrimenti come nell'app (OpenRouter → ricerca).
+    let budget: i64 = std::env::var("KBA_BUDGET")
+        .ok()
+        .and_then(|b| b.parse().ok())
+        .unwrap_or_else(|| answer::budget_for(&model, workspace::DEFAULT_CONTEXT_BUDGET));
+    eprintln!("budget di contesto: {budget} token");
     let lines: Vec<String> = std::fs::read_to_string(questions)?
         .lines().filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#')).map(str::to_string).collect();
     let qs: Vec<(String, Vec<String>)> = lines
