@@ -164,6 +164,9 @@ class _TopBar extends StatelessWidget {
               message: ctx.fullContext
                   ? 'I documenti fissati vengono inviati integralmente al '
                         'modello a ogni domanda.'
+                  : ctx.openrouter
+                  ? 'Con OpenRouter si inviano solo gli estratti più '
+                        'pertinenti alla domanda (risposte molto più veloci).'
                   : 'I documenti fissati superano il limite impostato: il '
                         'modello riceverà solo gli estratti più pertinenti.',
               child: _Pill(
@@ -174,7 +177,8 @@ class _TopBar extends StatelessWidget {
                 text:
                     '~${formatTokens(ctx.pinnedTokens.toInt())} / '
                     '${formatTokens(ctx.budget.toInt())} token · '
-                    '${ctx.fullContext ? 'contesto completo' : 'ricerca'}',
+                    '${ctx.fullContext ? 'contesto completo' : 'ricerca'}'
+                    '${ctx.openrouter ? ' (OpenRouter)' : ''}',
               ),
             ),
           const SizedBox(width: 8),

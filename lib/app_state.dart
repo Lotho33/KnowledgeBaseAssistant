@@ -120,6 +120,9 @@ class AppState extends ChangeNotifier {
 
   Future<void> refreshSettings() async {
     settings = await settings_api.getSettings();
+    // Il budget effettivo dipende da provider e modello scelti.
+    final ws = workspaceId;
+    if (ws != null) context = await chat_api.contextEstimate(workspace: ws);
     notifyListeners();
   }
 

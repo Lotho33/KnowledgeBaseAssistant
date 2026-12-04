@@ -2188,12 +2188,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ContextEstimate dco_decode_context_estimate(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return ContextEstimate(
       pinnedTokens: dco_decode_i_64(arr[0]),
       budget: dco_decode_i_64(arr[1]),
       fullContext: dco_decode_bool(arr[2]),
+      openrouter: dco_decode_bool(arr[3]),
     );
   }
 
@@ -2542,10 +2543,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_pinnedTokens = sse_decode_i_64(deserializer);
     var var_budget = sse_decode_i_64(deserializer);
     var var_fullContext = sse_decode_bool(deserializer);
+    var var_openrouter = sse_decode_bool(deserializer);
     return ContextEstimate(
       pinnedTokens: var_pinnedTokens,
       budget: var_budget,
       fullContext: var_fullContext,
+      openrouter: var_openrouter,
     );
   }
 
@@ -2969,6 +2972,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_64(self.pinnedTokens, serializer);
     sse_encode_i_64(self.budget, serializer);
     sse_encode_bool(self.fullContext, serializer);
+    sse_encode_bool(self.openrouter, serializer);
   }
 
   @protected

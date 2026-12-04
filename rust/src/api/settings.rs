@@ -138,6 +138,19 @@ pub fn chat_candidates(c: &Clients, need_tools: bool) -> Result<Vec<String>> {
     Ok(out)
 }
 
+/// Le risposte partiranno da OpenRouter? (Gemini spento o senza chiave,
+/// oppure modello OpenRouter scelto esplicitamente.) Senza chiamate di rete:
+/// serve all'indicatore del contesto.
+#[flutter_rust_bridge::frb(ignore)]
+pub fn answers_start_on_openrouter() -> bool {
+    let Ok(s) = workspace::load_settings() else { return false };
+    if let Some(m) = &s.model {
+        return m.starts_with(crate::llm::OPENROUTER_PREFIX);
+    }
+    let gemini = !s.gemini_disabled && crate::secrets::get(PROVIDER).ok().flatten().is_some();
+    !gemini && crate::secrets::get(OPENROUTER).ok().flatten().is_some()
+}
+
 pub fn get_settings() -> Result<AppSettings> {
     let s = workspace::load_settings()?;
     Ok(AppSettings {

@@ -191,18 +191,27 @@ class ChatMessage {
 
 class ContextEstimate {
   final PlatformInt64 pinnedTokens;
+
+  /// Budget effettivo: con OpenRouter al massimo ~35k (modalità ricerca).
   final PlatformInt64 budget;
   final bool fullContext;
+
+  /// Le risposte partono da OpenRouter (budget ridotto automaticamente).
+  final bool openrouter;
 
   const ContextEstimate({
     required this.pinnedTokens,
     required this.budget,
     required this.fullContext,
+    required this.openrouter,
   });
 
   @override
   int get hashCode =>
-      pinnedTokens.hashCode ^ budget.hashCode ^ fullContext.hashCode;
+      pinnedTokens.hashCode ^
+      budget.hashCode ^
+      fullContext.hashCode ^
+      openrouter.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -211,7 +220,8 @@ class ContextEstimate {
           runtimeType == other.runtimeType &&
           pinnedTokens == other.pinnedTokens &&
           budget == other.budget &&
-          fullContext == other.fullContext;
+          fullContext == other.fullContext &&
+          openrouter == other.openrouter;
 }
 
 class MemoryStats {

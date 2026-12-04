@@ -60,8 +60,11 @@ impl AnswerEvent {
 
 pub struct ContextEstimate {
     pub pinned_tokens: i64,
+    /// Budget effettivo: con OpenRouter al massimo ~35k (modalità ricerca).
     pub budget: i64,
     pub full_context: bool,
+    /// Le risposte partono da OpenRouter (budget ridotto automaticamente).
+    pub openrouter: bool,
 }
 
 pub fn list_chats(workspace: String) -> Result<Vec<ChatInfo>> {
@@ -99,10 +102,16 @@ pub fn chat_messages(workspace: String, chat_id: i64) -> Result<Vec<ChatMessage>
 pub fn context_estimate(workspace: String) -> Result<ContextEstimate> {
     let store = workspace::open_store(&workspace)?;
     let pinned_tokens = answer::pinned_tokens(&store)?;
-    let budget = workspace::load_settings()?
+    let configured = workspace::load_settings()?
         .context_budget
         .unwrap_or(workspace::DEFAULT_CONTEXT_BUDGET);
-    Ok(ContextEstimate { pinned_tokens, budget, full_context: pinned_tokens <= budget })
+    let openrouter = super::settings::answers_start_on_openrouter();
+    let budget = if openrouter {
+        answer::budget_for(crate::llm::OPENROUTER_PREFIX, configured)
+    } else {
+        configured
+    };
+    Ok(ContextEstimate { pinned_tokens, budget, full_context: pinned_tokens <= budget, openrouter })
 }
 
 /// Pone una domanda nella conversazione; gli eventi arrivano su `sink`.

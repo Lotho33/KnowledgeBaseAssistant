@@ -2229,10 +2229,12 @@ impl SseDecode for crate::api::chat::ContextEstimate {
         let mut var_pinnedTokens = <i64>::sse_decode(deserializer);
         let mut var_budget = <i64>::sse_decode(deserializer);
         let mut var_fullContext = <bool>::sse_decode(deserializer);
+        let mut var_openrouter = <bool>::sse_decode(deserializer);
         return crate::api::chat::ContextEstimate {
             pinned_tokens: var_pinnedTokens,
             budget: var_budget,
             full_context: var_fullContext,
+            openrouter: var_openrouter,
         };
     }
 }
@@ -2807,6 +2809,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::chat::ContextEstimate {
             self.pinned_tokens.into_into_dart().into_dart(),
             self.budget.into_into_dart().into_dart(),
             self.full_context.into_into_dart().into_dart(),
+            self.openrouter.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -3102,6 +3105,7 @@ impl SseEncode for crate::api::chat::ContextEstimate {
         <i64>::sse_encode(self.pinned_tokens, serializer);
         <i64>::sse_encode(self.budget, serializer);
         <bool>::sse_encode(self.full_context, serializer);
+        <bool>::sse_encode(self.openrouter, serializer);
     }
 }
 
