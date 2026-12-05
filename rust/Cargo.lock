@@ -1587,7 +1587,7 @@ dependencies = [
 
 [[package]]
 name = "kba_core"
-version = "1.0.3"
+version = "1.0.4"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

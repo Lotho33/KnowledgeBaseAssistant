@@ -758,21 +758,23 @@ fn summarize(store: &Store, clients: &Clients, doc: &crate::store::DocRow, markd
 // ---- parole chiave delle sezioni (Contextual Retrieval) --------------------
 
 const KEYWORDS_SYSTEM: &str = "\
-Prepari l'indice di ricerca di una knowledge base aziendale. Chi cerca usa parole sue, \
-spesso colloquiali o gergali, diverse da quelle del documento. Per ogni sezione numerata \
-scrivi UNA riga nel formato «N: parole» con 8-15 parole chiave o brevi espressioni, \
-separate da virgola, con cui qualcuno del mestiere cercherebbe quel contenuto ANCHE se \
-non compaiono nel testo: sinonimi, termini d'uso comune, il tipo di caso o di domanda a \
-cui la sezione risponde (es. per «darne immediato avviso alla Società» in una polizza: \
-avvisare assicurazione, denuncia danno, segnalare sinistro, merce danneggiata, entro \
-quando, termine). Non ripetere il titolo della sezione. Scrivi solo le righe, nient'altro.";
+Prepari l'indice di ricerca di una knowledge base aziendale. Chi cerca scrive domande \
+brevi, colloquiali o gergali, con parole diverse da quelle del documento. Per ogni sezione \
+numerata scrivi UNA riga nel formato «N: domanda; domanda; domanda; parole chiave»:
+- 2 o 3 domande tipiche a cui la sezione risponde, scritte come le farebbe un operatore \
+che descrive il suo caso concreto (es. per «darne immediato avviso alla Società» in una \
+polizza: «la merce è arrivata danneggiata, entro quando devo fare la denuncia \
+all'assicurazione?»; «ho un sinistro, chi devo avvisare?»);
+- poi 6-10 parole chiave: sinonimi e termini d'uso comune (es. danno, danneggiata, rotta, \
+denuncia, sinistro, avvisare assicurazione).
+Non ripetere il titolo della sezione. Scrivi solo le righe, nient'altro.";
 
 /// Versione delle parole chiave: quelle più vecchie (o mancanti) vengono
 /// ricalcolate in background.
-pub const KEYWORDS_VERSION: &str = "1";
+pub const KEYWORDS_VERSION: &str = "2";
 
 /// Sezioni per richiesta e caratteri di testo per sezione.
-const KEYWORDS_BATCH: usize = 40;
+const KEYWORDS_BATCH: usize = 30;
 const KEYWORDS_SNIPPET: usize = 900;
 
 /// Calcola subito le parole chiave mancanti di tutte le knowledge base
@@ -844,7 +846,7 @@ fn parse_keywords(reply: &str, batch: &[(i64, String, String)]) -> Vec<(i64, Str
             let c = re.captures(l.trim())?;
             let n: usize = c[1].parse().ok()?;
             let (id, _, _) = batch.get(n.checked_sub(1)?)?;
-            let words: String = c[2].replace('*', "").chars().take(400).collect();
+            let words: String = c[2].replace('*', "").chars().take(700).collect();
             Some((*id, words.trim().to_string()))
         })
         .collect()

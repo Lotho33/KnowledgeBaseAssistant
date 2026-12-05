@@ -163,20 +163,25 @@ fn excerpts(
     let mut chosen: Vec<(i64, String)> = Vec::new();
     // Prima i documenti che, secondo la loro scheda («Si applica a»), vanno
     // sempre verificati per questo tipo di caso, anche se la domanda non usa
-    // le loro parole: una o due sezioni ciascuno.
+    // le loro parole: le sezioni più pertinenti di ciascuno, nello spazio a
+    // loro riservato (diviso tra i documenti).
     let route_room = room / 4;
-    for doc_id in routed_documents(&docs, question).into_iter().filter(|d| keep(*d)) {
+    let routed: Vec<i64> = routed_documents(&docs, question).into_iter().filter(|d| keep(*d)).collect();
+    let per_doc_room = route_room / routed.len().max(1) as i64;
+    for doc_id in routed {
         let triggers = applies_to(&docs.iter().find(|d| d.id == doc_id).map(|d| d.summary.clone()).unwrap_or_default());
-        let mut hits = store.search_sections_in(doc_id, question, 3)?;
+        let mut hits = store.search_sections_in(doc_id, question, ROUTED_SECTIONS)?;
         if hits.is_empty() {
-            hits = store.search_sections_in(doc_id, &triggers, 3)?;
+            hits = store.search_sections_in(doc_id, &triggers, ROUTED_SECTIONS)?;
         }
-        for (_, path, page, text) in hits.into_iter().take(2) {
+        let mut doc_used = 0;
+        for (_, path, page, text) in hits {
             let t = estimate_tokens(&text) + 30;
-            if t > 4_000 || used + t > route_room {
+            if t > 4_000 || used + t > route_room || doc_used + t > per_doc_room {
                 continue;
             }
             used += t;
+            doc_used += t;
             let page_marker = page.map(|p| format!("<!-- p:{p} -->\n")).unwrap_or_default();
             let title = format!("{path} (documento che si applica a questo tipo di caso)");
             out.push_str(&wrap_doc(doc_id, &title, &filename(doc_id), &format!("{page_marker}{text}")));
@@ -279,6 +284,9 @@ fn routed_documents(docs: &[crate::store::DocRow], question: &str) -> Vec<i64> {
 /// modelli gratuiti impiegano minuti; con la ricerca (~35k token) rispondono
 /// in decine di secondi senza perdere precisione (misurato sulla batteria
 /// di prova).
+/// Sezioni al massimo da ogni documento instradato dalla scheda.
+const ROUTED_SECTIONS: usize = 5;
+
 pub const OPENROUTER_CONTEXT_BUDGET: i64 = 35_000;
 
 /// Budget di contesto effettivo per il primo modello che verrà interrogato.
