@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:knowledge_base_assistant/ui/citations.dart';
 import 'package:knowledge_base_assistant/ui/cited_figures.dart';
+import 'package:knowledge_base_assistant/ui/home.dart';
 import 'package:knowledge_base_assistant/ui/widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -23,6 +24,21 @@ void main() {
       '8:1:null',
     ]);
     expect(citedSources('[D1 p.1] [D1 p.2] [D1 p.3]', max: 2).length, 2);
+  });
+
+  test('indicatore del contesto senza «X / Y»', () {
+    final t = contextPillText(fullContext: false, kbTokens: 132000);
+    expect(t, contains('Ricerca mirata'));
+    expect(t, isNot(contains('/')));
+    expect(
+      contextPillTooltip(
+        fullContext: false,
+        openRouter: true,
+        kbTokens: 132000,
+        budget: 35000,
+      ),
+      contains('funzionamento normale'),
+    );
   });
 
   test('date leggibili', () {

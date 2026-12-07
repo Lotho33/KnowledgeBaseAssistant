@@ -169,24 +169,21 @@ class _TopBar extends StatelessWidget {
           ],
           if (ctx != null)
             Tooltip(
-              message: ctx.fullContext
-                  ? 'I documenti fissati vengono inviati integralmente al '
-                        'modello a ogni domanda.'
-                  : ctx.openrouter
-                  ? 'Con OpenRouter si inviano solo gli estratti più '
-                        'pertinenti alla domanda (risposte molto più veloci).'
-                  : 'I documenti fissati superano il limite impostato: il '
-                        'modello riceverà solo gli estratti più pertinenti.',
+              message: contextPillTooltip(
+                fullContext: ctx.fullContext,
+                openRouter: ctx.openrouter,
+                kbTokens: ctx.pinnedTokens.toInt(),
+                budget: ctx.budget.toInt(),
+              ),
               child: _Pill(
                 icon: ctx.fullContext
                     ? Icons.check_circle_rounded
                     : Icons.manage_search_rounded,
                 iconColor: ctx.fullContext ? Colors.green.shade400 : c.tertiary,
-                text:
-                    '~${formatTokens(ctx.pinnedTokens.toInt())} / '
-                    '${formatTokens(ctx.budget.toInt())} token · '
-                    '${ctx.fullContext ? 'contesto completo' : 'ricerca'}'
-                    '${ctx.openrouter ? ' (OpenRouter)' : ''}',
+                text: contextPillText(
+                  fullContext: ctx.fullContext,
+                  kbTokens: ctx.pinnedTokens.toInt(),
+                ),
               ),
             ),
           const SizedBox(width: 8),
@@ -587,4 +584,28 @@ Future<bool> importKbaFile(
     if (context.mounted) showMessage(context, errorText(e), error: true);
     return false;
   }
+}
+
+/// Scritta dell'indicatore del contesto: dimensione della knowledge base e
+/// modo in cui viene usata (mai «X / Y», che sembra un limite superato).
+String contextPillText({required bool fullContext, required int kbTokens}) {
+  final size = '~${formatTokens(kbTokens)} token';
+  return fullContext
+      ? 'Contesto completo · $size'
+      : 'Ricerca mirata · knowledge base $size';
+}
+
+String contextPillTooltip({
+  required bool fullContext,
+  required bool openRouter,
+  required int kbTokens,
+  required int budget,
+}) {
+  if (fullContext) {
+    return 'A ogni domanda il modello riceve tutta la knowledge base.';
+  }
+  return 'La knowledge base (~${formatTokens(kbTokens)} token) è più grande '
+      'di quanto conviene inviare a ogni domanda: il modello riceve le parti '
+      'più pertinenti, fino a ~${formatTokens(budget)} token. È il '
+      'funzionamento normale${openRouter ? ' con OpenRouter (risposte più veloci)' : ''}.';
 }
