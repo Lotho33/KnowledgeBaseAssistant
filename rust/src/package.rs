@@ -40,15 +40,29 @@ pub struct Manifest {
 
 /// Esporta la knowledge base della cartella `ws_dir` nel file `dest`.
 pub fn export(ws_dir: &Path, name: &str, dest: &Path) -> Result<Manifest> {
+    export_with(ws_dir, name, dest, true)
+}
+
+/// Come [`export`]; con `include_settings = false` il pacchetto contiene solo
+/// la knowledge base, senza le preferenze dell'app di chi esporta. Le chiavi
+/// API non vengono mai esportate (restano nel portachiavi).
+pub fn export_with(ws_dir: &Path, name: &str, dest: &Path, include_settings: bool) -> Result<Manifest> {
     let store = Store::open(ws_dir)?;
     let snapshot = dest.with_extension("kba.db.part");
     let _ = std::fs::remove_file(&snapshot);
-    let res = export_with_snapshot(store, &snapshot, ws_dir, name, dest);
+    let res = export_with_snapshot(store, &snapshot, ws_dir, name, dest, include_settings);
     let _ = std::fs::remove_file(&snapshot);
     res
 }
 
-fn export_with_snapshot(store: Store, snapshot: &Path, ws_dir: &Path, name: &str, dest: &Path) -> Result<Manifest> {
+fn export_with_snapshot(
+    store: Store,
+    snapshot: &Path,
+    ws_dir: &Path,
+    name: &str,
+    dest: &Path,
+    include_settings: bool,
+) -> Result<Manifest> {
     // Copia consistente anche con l'app aperta (comprende il WAL).
     store
         .conn
@@ -86,7 +100,7 @@ fn export_with_snapshot(store: Store, snapshot: &Path, ws_dir: &Path, name: &str
         zip.start_file("manifest.json", opts)?;
         zip.write_all(serde_json::to_string_pretty(&manifest)?.as_bytes())?;
         // Impostazioni dell'app, senza chiavi (che restano nel portachiavi).
-        if let Ok(settings) = crate::workspace::load_settings() {
+        if let Some(settings) = include_settings.then(crate::workspace::load_settings).and_then(Result::ok) {
             zip.start_file(SETTINGS_FILE, opts)?;
             zip.write_all(serde_json::to_string_pretty(&settings)?.as_bytes())?;
         }
@@ -244,6 +258,10 @@ mod tests {
         let settings = read_settings(&file).unwrap().expect("impostazioni nel pacchetto");
         assert_eq!(settings.context_budget, Some(40_000));
         assert!(settings.gemini_disabled);
+        // Solo la knowledge base: niente impostazioni.
+        let only_kb = src.path().join("solo.kba");
+        export_with(src.path(), "Magazzino", &only_kb, false).unwrap();
+        assert!(read_settings(&only_kb).unwrap().is_none());
 
         let dest = tempfile::tempdir().unwrap();
         import(&file, dest.path()).unwrap();
